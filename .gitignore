@@ -1,0 +1,14 @@
+# arquivos da Rockstar (extraídos ou convertidos) e binários: só na cópia local
+/mod-pronto/
+/dados/
+target/
+__pycache__/
+*.zdr
+*.zdd
+*.zbn
+*.ztyp
+*.pkl
+*.bin
+*.dll
+*.exe
+*.asi
