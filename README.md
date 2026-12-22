@@ -53,6 +53,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 **The project**
 
 - [How it works](docs/HOW-IT-WORKS.md): conversion, tiles, collision, streaming
+- [Night lights](docs/LIGHTS.md): how the game draws distant lights, and how ours were added
 - [3D pause map](docs/PAUSE-MAP.md): the format found, and the plugin
 - [Interior and traffic](docs/INTERIOR-AND-TRAFFIC.md)
 - [Building it again](docs/BUILDING.md)

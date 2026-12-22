@@ -41,12 +41,16 @@ Times are in Brasília time. It includes what went wrong, so nobody has to repea
 - Driving rewritten: a speed for each bend, wheel correction, overtaking.
 - Lights in the right place and lit from afar, hills in front of Leonida, holes in the fields closed.
 - Documentation, place names and in-game text moved to English.
+- Night lights moved from the script to the game's own light files. New files were ignored, so a stock pair is replaced. It crashed five times before the cause was found: the number of pages kept after loading.
 
 ## Wrong diagnoses
 
 - The patch near the snow was read as level of detail, then as heat haze. It was the vertex fade, which the exporter threw away.
 - "Tested and safe" with less than 80 s of testing was worthless.
 - A picture without Leonida proves nothing if the camera is in the wrong place; neither does one with it, if the player has respawned there.
+
+- Light files: "the size is wrong", "more than 16 groups" and "the type tables are freed" were all guesses that did not hold. Watching the page from the moment it loaded showed the damage 80 ms later, always from 0x1000 on.
+- "The game switches these lamps off near the camera" was wrong too: the camera was facing away from the file's box.
 
 ## Where help came from
 

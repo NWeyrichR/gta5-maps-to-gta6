@@ -9,6 +9,8 @@
 //!     <style> <x> <y> <z> <name>      (style: far, town, area, spot; # starts a comment)
 //! The words go into free slots of the game's own text tables, and the game gets a longer copy of its label list
 //! (stock labels first), so the names are drawn, scaled and faded exactly like the stock ones.
+//! Distant lights: our lamps live in a stock pair of light maps (tools/make_lodlights.py). The game streams and culls a map by
+//! the box in its own table, not by the one in the file, so the two boxes are stretched here until they hold the island.
 //! Only cells without a file are written. Plain ASI for build 1.0.2.1 (checked by PE timestamp); log: vc2vi_map.log.
 use std::ffi::c_void;
 use std::fs::OpenOptions;
@@ -349,6 +351,47 @@ fn apply_labels(base: usize, names: &[Name], mine: &mut usize) -> Option<usize> 
     Some(names.len())
 }
 
+const MAP_STORE: usize = 0xA02_4230; // CMapDataStore: +8 first streaming index; the boxes start at +0xC8
+const HANDLES: usize = 0xABC_C598; // streaming index -> file handle (below 0x10000: a loose file)
+const LIGHT_MAPS: [usize; 2] = [53228, 53816]; // slots of the stock pair we replace: distant lights, light on the ground
+const STOCK_BOX: [i16; 6] = [0, 5514, 0, 5692, 0, 41]; // x y z: offset from the centre, half size
+const LIGHT_AREA: [[f32; 2]; 3] = [[-8824.0, 5600.0], [-8354.0, 5600.0], [-60.0, 260.0]]; // stock lamps and North Yankton
+const LIGHT_REACH: f32 = 13500.0; // metres from the centre; stock 17973 and 11473
+
+/// Stretches the boxes of our two light maps. Writes only while the map comes from a loose file and the box is the stock one.
+fn apply_light_boxes(base: usize) -> usize {
+    let one = |slot: usize| -> Option<()> {
+        let store = base + MAP_STORE;
+        let first = get::<u32>(store + 8)? as usize;
+        let handle = get::<u32>(ptr(base + HANDLES)? + 4 * (first + slot))?;
+        if handle == 0 || handle >= 0x1_0000 {
+            return None;
+        }
+        let at = ptr(store + 0xC8 + 0x40)? + 12 * slot;
+        if get::<[i16; 6]>(at)? != STOCK_BOX || !writable(at, 12) {
+            return None;
+        }
+        let mut new = [0i16; 6];
+        for k in 0..3 {
+            let centre = get::<f32>(ptr(store + 0xC8 + 0x50 + 0x10 * k)? + 4 * slot)?;
+            let [low, high] = LIGHT_AREA[k];
+            new[2 * k] = ((low + high) / 2.0 - centre).round() as i16;
+            new[2 * k + 1] = ((high - low) / 2.0).ceil() as i16 + 1;
+        }
+        let reach = ptr(store + 0xC8 + 0x80)? + 4 * slot; // squared
+        let far = get::<f32>(reach)?.max(LIGHT_REACH * LIGHT_REACH);
+        if !writable(reach, 4) {
+            return None;
+        }
+        unsafe {
+            (at as *mut [i16; 6]).write_unaligned(new);
+            (reach as *mut f32).write_unaligned(far);
+        }
+        Some(())
+    };
+    LIGHT_MAPS.iter().filter(|s| one(**s).is_some()).count()
+}
+
 fn run() {
     let dir = here();
     let cells = load_cells(&dir);
@@ -374,6 +417,10 @@ fn run() {
         // The label list can only be reached while the map is open, so look often. The words come first: no label
         // without its text.
         for _ in 0..20 {
+            let n = apply_light_boxes(base);
+            if n > 0 {
+                log(&dir, &format!("{n} light map box(es) stretched over North Yankton"));
+            }
             if texts.is_some() {
                 if let Some(n) = apply_labels(base, &names, &mut labels) {
                     log(&dir, &format!("{n} name(s) put on the map"));

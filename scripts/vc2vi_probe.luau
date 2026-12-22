@@ -1149,6 +1149,7 @@ end)
 
 -- the lamps of the original map: all 252 of them, every frame after dark (measured: no slower than 3 of them), so none appears as
 -- the player comes near
+local NATIVE_LAMPS = true -- the lamps are in the game's own distant light files (tools/make_lodlights.py); false draws them from here
 local lit, lit_tick, LIGHT_POWER, dusk = {}, 0, 40.0, 0
 vise.on_tick(function()
     lit_tick += 1
@@ -1165,7 +1166,7 @@ vise.on_tick(function()
             -- 0 by day, 1 at night; they come up from 17:30 to 18:15 and go down from 6:30 to 7:00
             dusk = h > 12 and math.clamp((h - 17.5) / 0.75, 0, 1) or math.clamp((7 - h) / 0.5, 0, 1)
         end
-        if dusk > 0 and (x - 3400) ^ 2 + (y - 4400) ^ 2 < 4500 ^ 2 then
+        if not NATIVE_LAMPS and dusk > 0 and (x - 3400) ^ 2 + (y - 4400) ^ 2 < 4500 ^ 2 then
             for _, l in ipairs(LIGHTS) do table.insert(lit, { l, true }) end
         end
         if (x - 4506) ^ 2 + (y - 4157) ^ 2 < 60 * 60 then -- the bank's own lamps, day and night

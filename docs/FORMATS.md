@@ -84,7 +84,50 @@ Fill in +0x80 only if the collision exists, or the game waits for it forever (re
 
 +0x10 inverse rotation, +0x20 GUID, +0x38 position, +0x44 archetype, +0x48 flags, +0x54/+0x58 scale, +0x60 distance, +0x7E level of detail.
 
-**A new `.zmap` never shows up.** VISE registers it, but the game only asks for maps from a precomputed grid (60, 512 and 1024 m). That is why a script creates the pieces.
+**A new `.zmap` never shows up.** VISE 0.9.5 skips new map files, and the game only asks for maps from a precomputed grid (60, 512 and 1024 m). That is why a script creates the pieces. A stock map can be replaced: the light files are done that way.
+
+### Page header (read in stock maps)
+
+| Field | Content |
+|---|---|
+| +0x08 | start of the type tables; the data lies before them |
+| +0x20 | number of the root block, counted from 1 |
+| +0x38 | block list: {type, size, pointer} |
+| +0x4C | number of blocks, one per type |
+| **+0x4E** | **4 KB pages kept in memory after loading; 0 keeps all** |
+
+A reference is `offset << 20 | block number`. Resource version of stock maps: 3.
+
+### Distant lights (`CMapData`)
+
+Each field is an array: {reference, u16 count, u16 capacity}. The parent file has the first table at +656, the child has the second at +496.
+
+| DIST | Content |
+|---|---|
+| +0 | position, 3 floats |
+| +16 | colour, u32: red is the low byte |
+| +32 | intensity (street lamps about 1,300) |
+| +48, +64 | hash of the set, unique number |
+| +80, +96, +112 | blink times and phase, half floats (1.0 when it does not blink) |
+| +128 | blink pattern |
+| +144 | type: 1 point, 2 spot, 4 capsule |
+| +160 | flag |
+| +192 | box of each group |
+| +208 | lamps of each group: array of u16 arrays |
+| +304 | category, u16 |
+
+| LOD | Content |
+|---|---|
+| +0 | direction, 3 floats |
+| +16, +32 | range, falloff exponent |
+| +48 | state, u8 (96 for ours) |
+| +64, +80 | inner and outer cone, degrees x 1.4117647 |
+| +96 | tangent, 2 half floats |
+| +112 | box of each group, range included |
+| +128 | first and last clip plane |
+| +144 | u8, 255 in most lamps |
+
+The meaning of the state, the flag and the last byte is not known; ours copy common stock values.
 
 ## 5. Drawable (`.zdr`)
 

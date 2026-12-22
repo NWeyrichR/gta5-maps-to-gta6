@@ -12,6 +12,9 @@ Tested on 21 and 22 December 2026, at 1280x720 on an 8 GB card: 85 to 125 FPS in
 | Traffic | 6 cars and up to 6 pedestrians, no failure when creating them |
 | Car at 70 m/s for 2 km (test made before this version) | did not fall |
 | Cemetery and town lights at night (22 Dec) | at the top of the pole, lit from afar |
+| Night lights, 9 cameras in 6 directions, 60 m to about 1,000 m (22 Dec) | lit in all of them |
+| Night lights at 13:00 | not visible, as wanted |
+| Trip to Leonida and back; the lighthouse and buoys that share our file | still lit, no crash |
 | Hills: player dropped at 5 points (22 Dec) | landed on top at all of them |
 | New traffic: 900 m in a stolen car (22 Dec) | no collision, cars overtake |
 
@@ -23,6 +26,8 @@ Tested on 21 and 22 December 2026, at 1280x720 on an 8 GB card: 85 to 125 FPS in
 ![Brad's grave](photos/brads-grave.jpg)
 ![Road](photos/road.jpg)
 ![Traffic](photos/traffic.jpg)
+![Street at night](photos/night-street.jpg)
+![Farm at night](photos/night-farm.jpg)
 
 ## Known issues
 

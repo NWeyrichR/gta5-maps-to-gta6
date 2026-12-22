@@ -46,7 +46,7 @@ The dark parts of the ice are dithered (30% covered) over a dark blue bed (`vc2v
 
 - **Leonida on the horizon:** the island cannot go farther out. At 3400 8500 the game itself kills the player in about 60 s, and the same happens at 5600 4250 in the east. `SET_ALL_MAPDATA_CULLED` does not hide the city in this version. Solution: `tools/make_hills.py` copies the two western hills of GTA V (`plg_02_mountain_04/05`), 900 m to the east and turned for the south (`vc2vi_farh`). They sink into the field on the island's side and become a cliff down to the sea on Leonida's side.
 - **Light at the foot of the pole:** in GTA V the position of a light is relative to a bone of the model (`BoneId`). The exporter ignored that, which put 48 of the 252 lights in the wrong place.
-- **Distant lights:** all 252 are drawn whenever it gets dark, with almost no cost (35.3 FPS against 36.3 with 3 lights, same scene).
+- **Distant lights:** the 252 outdoor lamps are in the game's own light files, which also light walls and snow. See [LIGHTS.md](LIGHTS.md). Until then a script drew them whenever it got dark.
 - **Holes in the fields:** a large triangle crossed the edge of its tile and vanished when the full tile came in. `make_far.py` now repeats the overhang in the neighbouring piece.
 - Do not reload `vc2vi_probe.luau` with the game open: it creates a second copy of the island and the game may close.
 - The western hill's mesh ends in a slanted edge (`mesh_end`), so the height drops to zero before it; otherwise the hill ends in a wall. A third copy closes the north-west.

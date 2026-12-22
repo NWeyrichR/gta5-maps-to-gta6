@@ -81,6 +81,12 @@ These only read. The pause map plugin is what writes to memory.
 | `dis_at.py`, `xref.py`, `callers.py`, `pdata.py` | in the file: code at an address, who uses a piece of data, who calls a function, where it starts |
 | `gmem.py`, `memfind.py`, `memxref.py`, `fdis.py`, `sig.py` | in the running game: read, search text and numbers, find uses, disassemble, search patterns |
 
+`catch.py` attaches as a debugger and prints where the game crashed. `sdis.py` disassembles the file, following jumps.
+
+### Night lights
+
+`make_lodlights.py`, `lodlight_check.py`, the other `lodlight_*.py`, `ipl_state.py` and `namefor/`: see [LIGHTS.md](LIGHTS.md).
+
 ## 8. Old experiments
 
 Kept because they show how each answer was found: `make_test_zmap.py`, `make_test_ztyp.py`, `zdr_variants.py` (which packing the game takes), `v2vi_bisect.py` (why the mesh was invisible), `bits.py`, `only.py`, `grid9.py` (which piece vanishes), `fix_boxes.py` (order of the boxes), `stream_part.luau` (copy of the streaming code), `show_all.luau` (shows every piece).
@@ -89,7 +95,7 @@ Kept because they show how each answer was found: `make_test_zmap.py`, `make_tes
 
 | Folder | What it does |
 |---|---|
-| `plugin/vc2vi_map` | the island and its names on the pause map. In use |
+| `plugin/vc2vi_map` | the island and its names on the pause map, and the box of the light files. In use |
 | `plugin/vc2vi_bounds` | enlarged the box of a stock object. Retired once the `.ztyp` worked |
 
 ## The method that solved the most

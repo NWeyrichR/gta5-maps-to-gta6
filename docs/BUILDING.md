@@ -7,6 +7,7 @@ bash tools/prep_all.sh           # after exporting from GTA V with tools/cwx
 bash tools/build_everything.sh   # tiles, interior, collision, types and script (game closed)
 python tools/maptile.py out/maptile
 python tools/gen_npcs.py
+python tools/make_lodlights.py 752494000 752498000 out/lights && python tools/lodlight_check.py   # night lights, see LIGHTS.md
 (cd plugin/vc2vi_map && CARGO_TARGET_DIR=D:/VC2VI/plugin/target cargo build --release)
 bash tools/run_game.sh           # installs (tools/install.sh), starts the game and continues the save
 ```
