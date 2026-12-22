@@ -25,10 +25,12 @@ for s, m, base in zip(S, N, (656, 496)):
     if d: bad.append(f'root differs at {d[:9]}')
     print('blocks', [(hex(b['hash']), b['size'], hex(b['ptr'])) for b in m.blocks])
     for at, fm in ((1088, '4f'), (1104, 'f')):
-        if base == 496 and M.column(m, r, at, fm) != M.column(s, o, at, fm): bad.append('planes')
+        if base == 496 and M.column(m, r, at, fm)[:len(M.column(s, o, at, fm))] != M.column(s, o, at, fm): bad.append('planes')
 A, B = M.stock_lights(*S), {l['id']: l for l in M.stock_lights(*N)}
 if any(B.get(l['id']) != l for l in A): bad.append('stock lamps changed')
 rr = M.root_of(N[0]); n = struct.unpack_from('<QH', rr, 656 + 208); b = N[0].blocks[(n[0] & 0xfff) - 1]; d = N[0].data(b['ptr'], b['size']); ids = []
 for k in range(n[1]): q, c = struct.unpack_from('<QH', d, (n[0] >> 20) + 16 * k); e = N[0].blocks[(q & 0xfff) - 1]; ids += struct.unpack_from(f'<{c}H', N[0].data(e['ptr'], e['size']), q >> 20)
 if sorted(ids) != list(range(len(B))): bad.append('groups')
+np = struct.unpack_from('<H', M.root_of(N[1]), 1096)[0]
+if any((l['planes'] >> 16) > np or (l['planes'] & 65535) > (l['planes'] >> 16) for l in B.values()): bad.append('plane numbers')
 print(len(A), 'stock lamps kept,', len(B), 'in all;', 'FAILED: ' + ', '.join(bad) if bad else 'all checks passed'); sys.exit(bool(bad))

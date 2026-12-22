@@ -6,7 +6,7 @@ DIST file: point, colour, intensity; a small bright dot seen up to 10 km away. L
 VISE only takes a map file that replaces a stock one, so this rewrites a stock pair that is always loaded and covers the island:
 its own 16 lights stay, ours are added. The file names come from tools/namefor (out/names.txt: "key name").
 """
-import math, os, struct, sys, zlib
+import math, os, re, struct, sys, zlib
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from carve_meta import inflate_at
@@ -23,7 +23,7 @@ def lamps(path):
     out = []
     for l in open(path):
         q = l.split(); x, y, z = map(float, q[1:4])
-        out.append(dict(p=(CX + x - 5300, 4250 + y + 5100, z - 28), d=tuple(map(float, q[4:7])), c=tuple(map(int, q[7:10])), i=float(q[10]), r=float(q[11]), rest=q[12:]))
+        out.append(dict(name=q[0], p=(CX + x - 5300, 4250 + y + 5100, z - 28), d=tuple(map(float, q[4:7])), c=tuple(map(int, q[7:10])), i=float(q[10]), r=float(q[11]), rest=q[12:]))
     return out
 
 
@@ -109,7 +109,9 @@ def write(stock, L, G, table, base, boxes, grow):
         ref, n = struct.unpack_from("<QHH", r, at)[:2]
         if n: b = old[(ref & 0xFFF) - 1]; d = o.m.data(b["ptr"], b["size"]); z = {0x34: 16, 0x21: 4}[b["hash"]]; keep[at] = (b["hash"], d[ref >> 20:(ref >> 20) + z * n], n)
     for at in (1088, 1104):
-        if base == 496: carried(at)
+        if base == 496:
+            carried(at); h, d, n = keep.get(at, (0x34 if at == 1088 else 0x21, b"", 0))
+            keep[at] = (h, d + b"".join(struct.pack("<4f", *p) if at == 1088 else struct.pack("<f", .05) for p in PLANES), n + len(PLANES))
     for k in range(3):  # boxes only grow: what the stock file covered stays covered
         ext[0][k] = min(ext[0][k], lo[k] - grow); ext[1][k] = max(ext[1][k], hi[k] + grow); ext[2][k] = min(ext[2][k], lo[k]); ext[3][k] = max(ext[3][k], hi[k])
     for a, v in zip((144, 160, 176, 192), ext): struct.pack_into("<4f", r, a, *v, v[0])
@@ -131,23 +133,68 @@ def box(g, lit):
     return struct.pack("<8f", *a, a[0] if lit else 0.0, *b, b[0] if lit else .2)
 
 
+# Clip planes keep the light of a room or porch off the roof above it. They are relative to the lamp: only what has
+# x*a + y*b + z*c + d > 0 is lit; the second table holds a small number per plane (0 to 0.2 in stock files).
+ROOF = (0.0, 0.0, -1.0, .15)  # nothing higher than 15 cm above the lamp
+PLANES = []  # filled by ours()
+
+
+def plane(p):
+    """number of a clip plane of ours, counted from 1; equal ones are shared"""
+    p = tuple(round(v, 3) + 0.0 for v in p)
+    if p not in PLANES: PLANES.append(p)
+    return PLANES.index(p) + 1
+
+
+def octa(v):
+    """a direction as two half floats (octahedral, 0.5 = 0)"""
+    k = sum(abs(c) for c in v); x, y = v[0] / k, v[1] / k
+    if v[2] < 0: x, y = (1 - abs(y)) * (1 if x >= 0 else -1), (1 - abs(x)) * (1 if y >= 0 else -1)
+    return half(x * .5 + .5) | half(y * .5 + .5) << 16
+
+
+INDOOR = float(os.environ.get("INDOOR", .5))  # the script drew these at half the strength
 SIGNAL = .3  # traffic and crossing lights are as strong as street lamps in GTA V and would paint the trees around them
 def signal(c): return max(c) > 200 and sorted(c)[1] < 60 or c[1] == 255 and c[0] < 100 and c[2] < 130
 
 
 def ours(l, i, gain):
-    """one GTA V lamp in GTA VI's fields"""
-    t = l["rest"]; kind = {"Point": 1, "Spot": 2, "Capsule": 4}[t[1]]; k = math.sqrt(sum(c * c for c in l["d"])); d = tuple(c / k for c in l["d"]) if k > .01 else (0.0, 0.0, -1.0)
-    x, y, z = d; n = (0, -z, y) if abs(x) < .9 else (z, 0, -x); k = math.sqrt(sum(c * c for c in n)); n = [c / k for c in n]; deg = lambda v: min(255, round(v * 1.4117647))
-    return {"p": l["p"], "rgb": 0xFF << 24 | l["c"][2] << 16 | l["c"][1] << 8 | l["c"][0], "power": l["i"] * gain * (SIGNAL if signal(l["c"]) else 1), "set": joaat("vc2vi_lamp"), "id": joaat(f"vc2vi_lamp_{i}"),
-            "t0": half(1.0), "t1": 0, "phase": half(100.0 + 37.0 * i % 900), "blink": 0, "type": kind, "flag": 0, "dir": d, "range": l["r"], "exp": 1.0, "state": 96,
-            "inner": deg(float(t[2])) if kind == 2 else 0, "outer": deg(float(t[3])) if kind == 2 else 255, "tan": half(n[0] * .5 + .5) | half(n[1] * .5 + .5) << 16, "planes": 0, "fade": 255}
+    """One GTA V lamp in GTA VI's fields. A spot goes dark while the camera is inside its cone (in the stock game a real lamp takes over there),
+    a point does not: so every spot becomes a point that only lights what is in front of it."""
+    t = l["rest"]; spot = t[1] == "Spot"; k = math.sqrt(sum(c * c for c in l["d"])); d = tuple(c / k for c in l["d"]) if k > .01 else (0.0, 0.0, -1.0)
+    half_angle = float(t[3]) if spot else 180; reach = l["r"] * (.6 if half_angle < 40 else 1)  # a narrow beam: smaller, or it floods the place
+    cut = plane((*d, .1)) if spot else 0 if "church" in l["name"] else plane(ROOF)
+    x, y, z = d; n = (0, -z, y) if abs(x) < .9 else (z, 0, -x)
+    return {"p": l["p"], "rgb": 0xFF << 24 | l["c"][2] << 16 | l["c"][1] << 8 | l["c"][0], "power": l["i"] * gain * (SIGNAL if signal(l["c"]) else 1) * l.get("scale", 1), "set": joaat("vc2vi_lamp"), "id": joaat(f"vc2vi_lamp_{i}"),
+            "t0": half(1.0), "t1": 0, "phase": half(100.0 + 37.0 * i % 900), "blink": 0, "type": 1, "flag": 0, "dir": d, "range": reach, "exp": 1.0, "state": 0,
+            "inner": 0, "outer": 120, "tan": octa(n), "planes": cut, "fade": 255}
+
+
+def indoor(path):
+    """the bank's own lamps, from the script's list: x y z r g b range intensity, already in GTA VI coordinates"""
+    s = open(path, encoding="cp1252").read(); i = s.index("local INSIDE = {"); out = []
+    for m in re.findall(r"{ ([^{}]+) }", s[i:s.index("\n}", i)]):
+        x, y, z, r, g, b, reach, power = map(float, m.split(","))
+        out.append(dict(name="bank", p=(x, y, z), d=(0.0, 0.0, -1.0), c=(int(r), int(g), int(b)), i=power, r=reach, rest=["", "Point", "0", "0"], scale=INDOOR))
+    return out
+
+
+def near_table(mine, path="D:/VC2VI/out/phase1/vc2vi_probe.luau"):
+    """The game leaves out a distant lamp while the camera is within its range (a stock map has a real lamp there). The script draws an ordinary
+    light just then, so it needs the same lamps: x y z r g b range power, written into its CLOSE_LAMPS table."""
+    rows = "".join("    { %.2f, %.2f, %.2f, %d, %d, %d, %.2f, %.1f },\n" % (*l["p"], l["rgb"] & 255, l["rgb"] >> 8 & 255, l["rgb"] >> 16 & 255, l["range"], l["power"]) for l in mine)
+    b = open(path, "rb").read(); i = b.index(b"local CLOSE_LAMPS = {"); j = b.index(b"\n}", i); nl = b"\r\n" if b"\r\n" in b[:2000] else b"\n"
+    open(path, "wb").write(b[:i] + b"local CLOSE_LAMPS = {" + nl + rows.rstrip("\n").encode().replace(b"\n", nl) + b[j:].replace(b"\n}", nl + b"}", 1) if not b[:j].endswith(b"\r") else b[:i] + b"local CLOSE_LAMPS = {" + nl + rows.rstrip("\n").encode().replace(b"\n", nl) + nl + b[j + 1:])
 
 
 def main():
     f = open("C:/Users/nic/Documents/GTAVI/levels.rpf", "rb"); out = Path(sys.argv[3]); out.mkdir(parents=True, exist_ok=True)
     sd, sl = (inflate_at(f, int(a, 16) + 16)[0] for a in sys.argv[1:3]); gain = float(os.environ.get("GAIN", 80))
-    mine = [ours(l, i, gain) for i, l in enumerate(lamps(os.environ.get("LAMPS", "D:/VC2VI/extract/ny2/hd/lights.txt")))]; stock = stock_lights(Meta(sd), Meta(sl))
+    mine = [ours(l, i, gain) for i, l in enumerate(lamps(os.environ.get("LAMPS", "D:/VC2VI/extract/ny2/hd/lights.txt")) + indoor("D:/VC2VI/out/phase1/vc2vi_probe.luau"))]; stock = stock_lights(Meta(sd), Meta(sl))
+    n = struct.unpack_from("<H", root_of(Meta(sl)), 1088 + 8)[0]
+    for l in mine:
+        if l["planes"]: l["planes"] = n + l["planes"] - 1 | n + l["planes"] << 16  # first plane, one past the last
+    near_table(mine)
     G = clusters(stock) + clusters(mine); L = [l for g in G for l in g]
     for s, tab, base, boxes, grow in ((sd, DIST, 656, 192, 10000.0), (sl, LOD, 496, 112, 3500.0)):
         key = struct.unpack_from("<Q", root_of(Meta(s)), 16)[0]; d = write(s, L, G, tab, base, boxes, grow); Meta(d)

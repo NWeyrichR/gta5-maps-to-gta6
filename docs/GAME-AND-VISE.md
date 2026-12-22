@@ -20,7 +20,7 @@ A test shorter than 80 s proves nothing. The exact border is not known.
 
 - **Heat haze:** from 10:00 to 16:00 the game blurs everything past 200 m.
 - **Leonida in the distance:** `SET_ALL_MAPDATA_CULLED` and `OVERRIDE_LODSCALE_THIS_FRAME` run, but do not hide the city.
-- **Lights:** the outdoor lamps are in the game's own distant light files: see [LIGHTS.md](LIGHTS.md). The bank's use `DRAW_LIGHT_WITH_RANGE` every frame (252 lights that way: 35.3 FPS; 3 lights: 36.3, same scene).
+- **Lights:** the outdoor lamps are in the game's own distant light files: see [LIGHTS.md](LIGHTS.md). `DRAW_LIGHT_WITH_RANGE` fills in those around the camera (252 lights that way: 35.3 FPS; 3 lights: 36.3, same scene).
 - **Map groups:** `REQUEST_IPL_HASH` and its family take a **64-bit** name (mm3_64), not joaat. With the 32-bit one they do nothing and give no error.
 - **Boxes of maps:** the game streams and culls a map by a box in its own table (`a0242f8`: centres at +0x50/+0x60/+0x70, offset and half size at +0x40, squared reach at +0x80). The box inside the file is not used for this.
 - **Stock maps can be replaced** by VISE 0.9.5 (type, 64-bit name and version must match); new ones are skipped.

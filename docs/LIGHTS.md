@@ -4,9 +4,9 @@ How GTA VI draws lights far away, and how North Yankton uses the same system. Fo
 
 ## Result
 
-The 252 outdoor lamps of North Yankton are in the game's own light files. They show from close up to several kilometres, light walls and snow, and no script runs for them. By day they stay on, but the daylight hides them.
+The 252 outdoor lamps of North Yankton are in the game's own light files. They show from close up to several kilometres, light walls and snow, and a small script only fills in the few lamps around the camera. By day they stay on, but the daylight hides them.
 
-Same cameras, same settings. "Dark" is a run where the game discarded our file; "lit" covers the last two versions, which differ only in the strength of the traffic lights.
+Same cameras, same settings, measured before the clip planes and the close-up lights were added. "Dark" is a run where the game discarded our file; "lit" covers the last two versions, which differ only in the strength of the traffic lights.
 
 | Camera, 23:00 | Dark | Lit |
 |---|---|---|
@@ -18,6 +18,7 @@ Same cameras, same settings. "Dark" is a run where the game discarded our file; 
 These are one to three readings each, so differences of a few FPS mean nothing. The cost is too small to see.
 
 ![Street](photos/night-street.jpg)
+![Under a street lamp](photos/night-lamp.jpg)
 ![Farm](photos/night-farm.jpg)
 ![The town from 800 m](photos/night-distance.jpg)
 
@@ -46,10 +47,12 @@ The columns are listed in [FORMATS.md](FORMATS.md).
 
 ## How we got our lamps in
 
-1. **Replace, do not add.** VISE skips new `.zmap` files. It only swaps a stock map when type, 64-bit name and resource version match. We use the pair `05ec314000e49508` (DIST) and `ac2e165c8593e29a` (LOD): category 2, always loaded near the island, only 16 lamps. Those 16 (a lighthouse and buoys) are kept.
+1. **Replace, do not add.** VISE skips new `.zmap` files. It only swaps a stock map when type, 64-bit name and resource version match. We use the pair `05ec314000e49508` (DIST) and `ac2e165c8593e29a` (LOD): category 2, always loaded near the island, only 16 lamps. Those 16 (a lighthouse and buoys) are kept. The 41 indoor lamps of the bank are in the same files.
 2. **A file name for a hash.** The real names of the two files are unknown. `tools/namefor` inverts MurmurHash3 and finds a 16-character name with the same 64-bit value.
 3. **Write the tables.** `tools/make_lodlights.py` rebuilds both files from the stock ones. Intensity is GTA V's × 80. Traffic and crossing lights get 30% of that, or they paint the trees red.
-4. **Move the box.** The game streams and culls a map by a box in its own table, not by the one in the file. `plugin/vc2vi_map` stretches the two boxes. It writes only when the file comes from the mod and the box is exactly the stock one.
+4. **Points with a clip plane.** Every spot is written as a point plus a plane facing the way the lamp points, so it only lights what is in front. Ordinary points get a plane 15 cm above them, which keeps the light off the roof. Planes are relative to the lamp: lit is where `x*a + y*b + z*c + d > 0`.
+5. **Fill in close up.** The game leaves a distant lamp out while the camera is inside its volume (we assume a real lamp takes over there in the stock game). `vc2vi_probe.luau` then draws an ordinary light with the same colour, range and power, from the `CLOSE_LAMPS` table that `make_lodlights.py` writes.
+6. **Move the box.** The game streams and culls a map by a box in its own table, not by the one in the file. `plugin/vc2vi_map` stretches the two boxes. It writes only when the file comes from the mod and the box is exactly the stock one.
 
 ## Traps
 
@@ -60,6 +63,8 @@ The columns are listed in [FORMATS.md](FORMATS.md).
 | Game closes at random while loading, at `1cd7f47` or `1cd7f83` | header `+0x4E` is the number of 4 KB pages kept after loading. We had copied the 1 of a small file, so the rest of ours was given back and overwritten 80 ms later |
 | Orange lamps are blue | the low byte of the colour is **red** |
 | All lamps vanish when the camera turns | the box in the game's table was still in the south-west |
+| Light patches on roofs | no clip plane; `DRAW_LIGHT_WITH_RANGE` also goes through roofs |
+| A lamp goes dark when you walk up to it | the camera is inside its volume. The state byte makes no difference; content type 131072 turned all our lamps off |
 
 `+0x4E` matches the rule in 470 of the 472 stock files tested. The other two have 0, which keeps everything.
 
@@ -83,5 +88,6 @@ To build: `python tools/make_lodlights.py 752494000 752498000 out/lights`, then 
 - The offsets, the two map slots and the plugin are for build 1.0.2.1. On another version the lamps may only show towards the south-west, or not at all.
 - The lamps have no switch-off time and do not blink.
 - `NATIVE_LAMPS = false` in `vc2vi_probe.luau` draws the lamps by script again, as before. Remove the two `.zmap` files as well, or both are drawn.
-- The bank's indoor lights are still drawn by script.
+- The filled-in lights have no clip plane, so they can light a roof while the camera is within the lamp's range.
+- Narrow beams (below 40 degrees) are now wider and 40% shorter than in GTA V.
 - Tested only at the points in [TESTING.md](TESTING.md), in one session of a few minutes after the last change.
