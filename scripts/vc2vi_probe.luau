@@ -741,7 +741,7 @@ local auto_done = false
 local auto_tick = 0
 
 local ITEMS = {
-    { name = "prop_am_vending_soda_01a", label = "Maquina do VI original", dist = 4 },
+    { name = "prop_am_vending_soda_01a", label = "Stock VI machine", dist = 4 },
 }
 local KEYS = {
     F7 = "prop_am_tablet_01a",
@@ -754,7 +754,7 @@ local requested_item = nil
 -- vise-menu (Insert) > Extensions & Custom Menus > VC2VI
 local MenuBridge = require("menu_bridge")
 local bridge = MenuBridge.new()
-local page = bridge:add_menu("vc2vi", "VC2VI", "Spawn dos modelos de teste (4 m a frente)")
+local page = bridge:add_menu("vc2vi", "VC2VI", "Spawn test models (4 m ahead)")
 for i, it in ipairs(ITEMS) do
     page:add_action("spawn_" .. tostring(i), "Spawn " .. it.label, it.name, function()
         requested = it.name
@@ -763,7 +763,7 @@ for i, it in ipairs(ITEMS) do
     end)
 end
 bridge:sync(true)
-local status = "pronto"
+local status = "ready"
 
 local function log(fmt, ...)
     vise.log("vc2vi: " .. string.format(fmt, ...))
@@ -800,7 +800,7 @@ local function step()
         end
         if p.ticks > 600 then
             log("%s: not loaded after %d ticks, giving up", p.name, p.ticks)
-            status = p.name .. ": não carregou"
+            status = p.name .. ": did not load"
             pending = nil
         end
         return
@@ -825,7 +825,7 @@ local function step()
     end
     log("%s: loaded after %d ticks, create ok=%s queued=%s at %.1f %.1f %.1f",
         p.name, p.ticks, tostring(ok), tostring(q), x, y, pz)
-    status = string.format("%s criado em %.0f %.0f", p.name, x, y)
+    status = string.format("%s created at %.0f %.0f", p.name, x, y)
 end
 
 log("probe ready: Insert > Extensions & Custom Menus > VC2VI")
@@ -850,7 +850,7 @@ vise.on_tick(function()
                 call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", ped, ISLAND[1], ISLAND[2], ISLAND[3] + 12.0, false, false, false, 0.0)
                 call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", ped, true)
                 log("%s valid: teleported to the island, spawning %d tiles", AUTO_NAME, #TILES)
-                status = "spawnando North Yankton..."
+                status = "spawning North Yankton..."
             elseif auto_tick % 1800 == 0 then
                 log("%s still not valid (waiting for Rescan)", AUTO_NAME)
             end
@@ -937,7 +937,7 @@ vise.on_tick(function()
     if requested and not pending then
         start(requested)
         requested = nil
-        status = "carregando..."
+        status = "loading..."
         return
     end
     if pending then
@@ -1181,7 +1181,7 @@ end)
 
 vise.ui.on_menu(function()
     vise.ui.window("VC2VI", function()
-        vise.ui.text("Spawn 4 m à frente (espera ~5 s entre spawns)")
+        vise.ui.text("Spawn 4 m ahead (wait ~5 s between spawns)")
         vise.ui.separator()
         for _, it in ipairs(ITEMS) do
             if vise.ui.button("Spawn " .. it.label) then
@@ -1190,7 +1190,7 @@ vise.ui.on_menu(function()
             end
         end
         vise.ui.separator()
-        local wait = cooldown > 0 and string.format(" (aguarde %.0f s)", cooldown / 60) or ""
+        local wait = cooldown > 0 and string.format(" (wait %.0f s)", cooldown / 60) or ""
         vise.ui.text("Status: " .. status .. wait)
     end, { x = 60, y = 120, w = 360, h = 220 })
 end)

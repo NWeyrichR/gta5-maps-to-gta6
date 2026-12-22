@@ -210,7 +210,7 @@ fn load_names(dir: &PathBuf) -> Vec<Name> {
             continue;
         }
         let style = match f[0] {
-            "far" => 0x9A93_03E1,  // DISTRITO VICE-DALE
+            "far" => 0x9A93_03E1,  // Vice-Dale
             "town" => 0x0E44_F290, // Ambrosia
             "area" => 0x345F_7FDE, // Washington Beach
             "spot" => 0x04B0_B62D, // Casanova Island

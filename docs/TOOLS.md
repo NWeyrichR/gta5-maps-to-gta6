@@ -1,0 +1,101 @@
+# Tools
+
+All of them are in `tools/`. The working folder is `D:\VC2VI` and the game folder is `C:\Users\nic\Desktop\vodka v0.4.13`: on another PC, change those paths at the top of the scripts. Python extras: `numpy`, `Pillow` and `capstone`.
+
+## 1. Getting data out of GTA V
+
+| Tool | What it does |
+|---|---|
+| `cwx` | C# program that uses CodeWalker. Modes: `world2` (whole map as text), `nodes` (traffic), `tex` (textures), `mesh` (one model). `CWX_LIGHTS=1` exports only the lights |
+| `ny_split.py` | merges the exports and cuts them into 200 m tiles |
+| `prep_all.sh` | runs everything that follows an export |
+| `prep_interior.py` | picks the bank's pieces and opens doors and vault |
+| `fix_alpha.py` | keeps thin branches visible from afar |
+| `texpng.py` | sheet with the exported textures |
+| `bc3a.py` | reads the alpha of a BC3 texture |
+
+## 2. Writing GTA VI files
+
+| Tool | What it does |
+|---|---|
+| `zdr.py` | reads drawables and writes loose RSC8 files |
+| `v2vi.py` | encodes vertices, meshlets, shaders and textures |
+| `ny_build.py` | builds the drawable of a whole tile |
+| `vitex.py`, `vtile` | textures in the console layout |
+| `ny_bound.py`, `embed_bounds.py`, `store_bounds.py` | make the collision, embed it in the drawable, store it uncompressed |
+| `make_ny_ztyp.py` | registers the models |
+| `mm3.py`, `hashname` | compute the 64-bit name, and go the other way |
+| `make_far.py`, `make_hills.py` | far scenery and hills |
+| `maptile.py`, `maptile_dump.py` | the island on the pause map, and the sea templates |
+| `gen_script.py`, `gen_npcs.py` | write the game scripts with positions, lights and route |
+| `ground.py`, `topview.py` | ground height and a view from above, without opening the game |
+
+## 3. Building and installing
+
+| Tool | What it does |
+|---|---|
+| `build_everything.sh` | everything |
+| `build_all.sh`, `build_interior.sh`, `build_missing.sh` | tiles, bank, only the missing ones |
+| `build_bounds.sh`, `embed_all.sh` | new collision; put the existing one back |
+| `build_far.sh`, `build_far_bounds.sh`, `build_far_part.sh`, `build_hills.sh` | far scenery, its collision, only some parts, hills |
+| `install.sh`, `run_game.sh` | copies to the game; copies, starts and continues the save |
+
+## 4. Checking before opening the game
+
+| Tool | What it does |
+|---|---|
+| `check_tiles.py`, `check_zdr.py` | read the drawables back and report faults |
+| `check_bounds.py`, `find_holes.py` | consistent collision; visible ground without collision |
+| `find_floaters.py`, `decode_tile.py` | pieces loose in the air |
+| `meshlet_radius.py`, `meshlet_survey.py` | meshlet sizes; statistics of the stock ones |
+| `bound_dump.py` | filters and materials of stock collision |
+
+## 5. Testing in the game with nobody at the keyboard
+
+| Tool | What it does |
+|---|---|
+| `game.ps1` | `start`, `enter`, `state`, `stop`, `key`, `hold`, `turn`, `wheel`, `shot`, `pan`, `steal` |
+| `wait_game.sh` | waits for a line in the log, with a time limit |
+| `goto.sh`, `views.sh`, `pano.sh` | pictures: with the player, with its own camera (the best one), all round |
+| `drop_test.sh`, `drop_high.sh` | drop the player and say whether the ground holds |
+| `corners.sh`, `find_edge.sh` | death zone test |
+| `walker.sh`, `tour_shots.sh`, `hover.ps1` | pictures of a pedestrian, of a tour and of the pause map |
+| `sheet.py`, `sheet6.py` | put pictures on one sheet |
+| `tries.sh` | repeats a key press at every try of the test script |
+| `luau/tests/` | tests of the lights, the hills and the driving |
+
+## 6. Searching the game's archives
+
+| Tool | What it does |
+|---|---|
+| `find_drawables.py`, `find_txd.py`, `find_embedded_tex.py`, `find_bounds.py`, `find_ztyp_with_names.py` | find and carve drawables, textures, collision and types in an RPF9 |
+| `carve_meta.py`, `meta7a.py`, `survey_meta.py`, `ztyp_dump.py` | carve, read and list metadata |
+| `rpf9_psin.py`, `decode_pso.py`, `pso_dump.py`, `pso_peek.py`, `pso_classify.py` | PSO files |
+
+## 7. Studying the executable and the memory
+
+These only read. The pause map plugin is what writes to memory.
+
+| Tool | What it does |
+|---|---|
+| `dis_at.py`, `xref.py`, `callers.py`, `pdata.py` | in the file: code at an address, who uses a piece of data, who calls a function, where it starts |
+| `gmem.py`, `memfind.py`, `memxref.py`, `fdis.py`, `sig.py` | in the running game: read, search text and numbers, find uses, disassemble, search patterns |
+
+## 8. Old experiments
+
+Kept because they show how each answer was found: `make_test_zmap.py`, `make_test_ztyp.py`, `zdr_variants.py` (which packing the game takes), `v2vi_bisect.py` (why the mesh was invisible), `bits.py`, `only.py`, `grid9.py` (which piece vanishes), `fix_boxes.py` (order of the boxes), `stream_part.luau` (copy of the streaming code), `show_all.luau` (shows every piece).
+
+## Plugins
+
+| Folder | What it does |
+|---|---|
+| `plugin/vc2vi_map` | the island and its names on the pause map. In use |
+| `plugin/vc2vi_bounds` | enlarged the box of a stock object. Retired once the `.ztyp` worked |
+
+## The method that solved the most
+
+1. Take a stock file that works.
+2. Replace **one** part of it with ours and test it in the game.
+3. When it breaks, the replaced part is to blame. Compare the bytes with many stock files until one rule fits them all.
+
+This is how the packing, the vertex layer, the position and the first meshlet field were found.

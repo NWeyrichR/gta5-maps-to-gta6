@@ -1,18 +1,18 @@
 # Names on the pause map: style x y z name. far = seen from far away (capitals), town, area = quarter, spot = one place, close zoom.
 far 3450 4400 70 North Yankton
 town 2400 4530 83 Ludendorff
-area 2850 4640 86 Distrito das Fazendas
-area 3120 4400 70 Vale do Rio
-area 3800 4330 82 Campos do Norte
-area 4600 4290 50 Distrito Bobcat
-spot 2466 4742 89 Cemitério de Ludendorff
-spot 2448 4689 89 Igreja
-spot 2352 4544 83 Cinema
-spot 2372 4626 83 Armazéns
-spot 2765 4657 88 Fazenda
-spot 2706 4599 86 Silos de Grãos
-spot 2774 4479 88 Estátua do Castor
-spot 2930 4384 82 Ponte do Rio
-spot 3062 4575 88 Ponte do Trem
-spot 3668 4266 82 Celeiro Velho
-spot 4505 4159 55 Banco Bobcat
+area 2850 4640 86 Farmlands
+area 3120 4400 70 River Valley
+area 3800 4330 82 North Fields
+area 4600 4290 50 Bobcat District
+spot 2466 4742 89 Ludendorff Cemetery
+spot 2448 4689 89 Ludendorff Church
+spot 2352 4544 83 Ludendorff Cinema
+spot 2372 4626 83 Warehouses
+spot 2765 4657 88 Ludendorff Farm
+spot 2706 4599 86 Grain Silos
+spot 2774 4479 88 Beaver Statue
+spot 2930 4384 82 River Bridge
+spot 3062 4575 88 Railway Bridge
+spot 3668 4266 82 Old Barn
+spot 4505 4159 55 Bobcat Bank
