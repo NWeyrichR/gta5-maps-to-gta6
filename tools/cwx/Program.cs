@@ -43,6 +43,14 @@ static class P
             foreach (var x in all.Where(x => x.NameLower.Contains(a[2].ToLowerInvariant())).Take(40)) Console.WriteLine(x.Path);
             return 0;
         }
+        if (a[0] == "hash")
+        {   // cwx hash <gta> <hex,hex>: files and archetypes behind joaat hashes
+            var hs = new System.Collections.Generic.HashSet<uint>(a[2].Split(',').Select(z => Convert.ToUInt32(z, 16)));
+            foreach (var x in all) if (hs.Contains(JenkHash.GenHash(x.NameLower.Split('.')[0]))) Console.WriteLine("file " + x.Path);
+            foreach (var x in all.Where(x => x.NameLower.EndsWith(".ytyp")))
+                try { foreach (var ar in RpfFile.GetFile<YtypFile>(x)?.AllArchetypes ?? new Archetype[0]) if (hs.Contains(ar.Hash)) Console.WriteLine($"archetype {ar.Hash:x} in {x.Path} asset {ar.AssetName} txd {ar.TextureDict} box {ar.BBMin} {ar.BBMax}"); } catch { }
+            return 0;
+        }
         if (a[0] == "inv")
         {
             // cwx inv <gta> <path-substring> <out.txt>: every file whose path contains it, with size; counts per extension
@@ -105,6 +113,14 @@ static class P
                 File.WriteAllBytes(Path.Combine(texDir, t.Name + ".bin"), t.Data.FullData);
                 File.AppendAllText(Path.Combine(texDir, "textures.txt"), $"{t.Name} {t.Width} {t.Height} {t.Levels} {(int)t.G9_Format} {t.Format} {t.Stride} {t.Data.FullData.Length}\n");
             }
+            string Uv1(VertexData vd, VertexDeclaration info, int i, DrawableGeometry g)
+            {   // terrain only: second UV set, places the layer mask (lookupsampler)
+                if (!(g.Shader?.Name.ToString() ?? "").StartsWith("terrain")) return "";
+                var ct = info.GetComponentType(7);
+                if (ct == VertexComponentType.Float2) { var t = vd.GetVector2(i, 7); return string.Format(inv, " {0:F5} {1:F5}", t.X, t.Y); }
+                if (ct == VertexComponentType.Half2) { var t = vd.GetHalf2(i, 7); return string.Format(inv, " {0:F5} {1:F5}", (float)t.X, (float)t.Y); }
+                return "";
+            }
             string Col(VertexData vd, VertexDeclaration info, int i, int slot)
             {   // vertex colours as r,g,b,a
                 var ct = info.GetComponentType(slot); if (ct != VertexComponentType.Colour) return "-";
@@ -131,10 +147,11 @@ static class P
                     continue;
                 }
                 var nm = en.CEntityDef.archetypeName.ToString().ToLowerInvariant();
+                bool blown = nm == "des_prologue_door"; if (blown) nm = "des_plog_door_end";  // destructible: state after the blast
                 var lk = en.CEntityDef.lodLevel.ToString(); levels[lk] = levels.TryGetValue(lk, out var lc) ? lc + 1 : 1;
                 bool isHd = en.CEntityDef.lodLevel == rage__eLodType.LODTYPES_DEPTH_HD || en.CEntityDef.lodLevel == rage__eLodType.LODTYPES_DEPTH_ORPHANHD;
                 if (inside.Contains(en) ? wantLod : wantLod ? en.CEntityDef.lodLevel != rage__eLodType.LODTYPES_DEPTH_LOD : !isHd) continue;
-                curModel = en.CEntityDef.archetypeName; LightAttributes[] la = null;
+                curModel = blown ? JenkHash.GenHash(nm) : (uint)en.CEntityDef.archetypeName; LightAttributes[] la = null;
                 DrawableBase dr = null;
                 try {
                     if (byName.TryGetValue(nm + ".ydr", out var ye)) { var dd = RpfFile.GetFile<YdrFile>(ye)?.Drawable; dr = dd; la = dd?.LightAttributes?.data_items; }
@@ -149,10 +166,13 @@ static class P
                 var sc = new SharpDX.Vector3(en.CEntityDef.scaleXY, en.CEntityDef.scaleXY, en.CEntityDef.scaleZ);
                 foreach (var L in la ?? new LightAttributes[0])
                 {
-                    var lp = SharpDX.Vector3.Transform(L.Position * sc, rot) + pos; var ld = SharpDX.Vector3.Transform(L.Direction, rot);
+                    var l0 = L.Position; var d0 = L.Direction;  // both belong to a bone of the model (cemetery lamp: the bone is at the top of the pole)
+                    if (dr.Skeleton?.BonesMap != null && dr.Skeleton.BonesMap.TryGetValue(L.BoneId, out var bone)) { l0 = SharpDX.Vector3.TransformCoordinate(l0, bone.AbsTransform); d0 = SharpDX.Vector3.TransformNormal(d0, bone.AbsTransform); }
+                    var lp = SharpDX.Vector3.Transform(l0 * sc, rot) + pos; var ld = SharpDX.Vector3.Transform(d0, rot);
                     lights.AppendLine(string.Format(inv, "{0} {1:F2} {2:F2} {3:F2} {4:F3} {5:F3} {6:F3} {7} {8} {9} {10:F2} {11:F2} {12:F1} {13} {14:F1} {15:F1} {16} {17} {18}", nm, lp.X, lp.Y, lp.Z, ld.X, ld.Y, ld.Z, L.ColorR, L.ColorG, L.ColorB, L.Intensity, L.Falloff, L.FalloffExponent, L.Type, L.ConeInnerAngle, L.ConeOuterAngle, L.Flags, L.TimeFlags, L.Flashiness));
                 }
                 sb.WriteLine("e " + nm + (inside.Contains(en) ? " int" : "") + " " + mapName);
+                if (Environment.GetEnvironmentVariable("CWX_LIGHTS") == "1") continue;  // lamps only
                 var models = dr.DrawableModels?.High ?? dr.AllModels;
                 foreach (var mdl in models)
                 foreach (var g in mdl.Geometries)
@@ -199,7 +219,7 @@ static class P
                         else if (tt == VertexComponentType.Half2) { var t = vd.GetHalf2(i, 6); u = (float)t.X; w = (float)t.Y; }
                         var wp = SharpDX.Vector3.Transform(p * sc, rot) + pos;
                         var wn = SharpDX.Vector3.Transform(n, rot);
-                        sb.WriteLine(string.Format(inv, "v {0:F4} {1:F4} {2:F4} {3:F3} {4:F3} {5:F3} {6:F5} {7:F5} {8} {9}", wp.X, wp.Y, wp.Z, wn.X, wn.Y, wn.Z, u, w, Col(vd, info, i, 4), Col(vd, info, i, 5)));
+                        sb.WriteLine(string.Format(inv, "v {0:F4} {1:F4} {2:F4} {3:F3} {4:F3} {5:F3} {6:F5} {7:F5} {8} {9}{10}", wp.X, wp.Y, wp.Z, wn.X, wn.Y, wn.Z, u, w, Col(vd, info, i, 4), Col(vd, info, i, 5), Uv1(vd, info, i, g)));
                     }
                     var ix = g.IndexBuffer.Indices;
                     for (int i = 0; i + 2 < ix.Length; i += 3) sb.WriteLine($"f {ix[i]} {ix[i + 1]} {ix[i + 2]}");

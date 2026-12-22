@@ -12,3 +12,16 @@ __pycache__/
 *.dll
 *.exe
 *.asi
+*.zmap
+*.zft
+*.ztd
+*.zmmd
+*.ttpf
+*.res
+*.sys
+*.raw
+*.dds
+*.rpf
+*.zip
+*.7z
+*.bak*

@@ -61,7 +61,7 @@ def main():
                     ent = line
                 else:
                     block = [line]
-            elif c in "vf" and block:
+            elif c in "vfl" and block:
                 block.append(line)
         if block:
             emit(ent, block)

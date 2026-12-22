@@ -29,6 +29,9 @@ CHUNK_MATS = 32  # materials per drawable: the 119-part centre tile drew only so
 MAX_PART_VERTS = 60000
 MAX_EDGE, CELL, MAX_HALF = float(os.environ.get("MAX_EDGE", 10)), 8.0, float(os.environ.get("MAX_HALF", 9))  # metres: triangle edge, sorting cell, half meshlet diagonal
 MAX_GEOS = 127
+BLEND_EDGE = 1.6  # metres: smallest triangle edge made by the ground blend
+MASK_SOFT, MASK_POINTS = 0.008, [(x / 2, y / 2) for x in (-2, -1, 0, 1, 2) for y in (-2, -1, 0, 1, 2)]  # the mask is read over 1.6 m, so patches end softly
+ICE, BED, BED_DEPTH, ICE_CLEAR = ("plg_dc_frozenriver_01", "plg_dc_ground_022"), "vc2vi_riverbed", 0.7, 0.3
 FADE = 5  # steps of the vertex-alpha fade of decals; each step is a dithered copy of the texture
 DITHER = os.environ.get("DITHER") == "1"  # interiors: soft shadows and dirt dithered at full strength too
 MAX_TEX = int(os.environ.get("MAX_TEX", 512))  # largest texture side kept (memory: 34 MB tiles crashed the game)
@@ -63,6 +66,10 @@ def read_tile(path, x0, y0, size, zbase=0.0):
                     verts.append([float(v[1]) - cx + n[0] * lift, float(v[2]) - cy + n[1] * lift,
                                   float(v[3]) - zbase + n[2] * lift] + n
                                  + [int(v[9].split(",")[3]) / 255 if fade and len(v) > 9 and v[9] != "-" else 1.0])
+                    if mat[1].startswith("T:"):
+                        c = [int(q) / 255 for q in v[10].split(",")] if len(v) > 10 and v[10] != "-" else (0, 0, 0, 0)
+                        verts[-1] += [c[1], c[2], int(v[9].split(",")[3]) / 255 if v[9] != "-" else 1.0,
+                                      *(map(float, v[11:13]) if len(v) > 12 else (0.0, 0.0))]
                 t.append(remap[i])
             tris.append(tuple(t))
 
@@ -79,6 +86,11 @@ def read_tile(path, x0, y0, size, zbase=0.0):
                 else int(any(k in shader for k in CUTOUT) or "tree_bb" in dif))
             lift = DECAL_LIFT if "decal" in shader else 0.0
             fade = "decal" in shader and len(p) > 4 and p[4] == "2"
+        elif p[0] == "l" and mat is not None and not mat[2]:  # terrain layers: slot=texture ...
+            q = dict(x.split("=") for x in p[1:])
+            if all(f"texturesampler_layer{i}" in q for i in range(4)):
+                mat = (mat[0], "T:" + "|".join([q[f"texturesampler_layer{i}"] + "," + q.get(f"bumpsampler_layer{i}", "-") for i in range(4)]
+                                               + [q.get("lookupsampler", "-") if "2tex_blend" in shader else "-"]), 0)
         elif p[0] in ("v", "f"):
             block.append(p)
         elif p[0] == "e":
@@ -123,7 +135,7 @@ def fade_levels(mats):
     triangles go by their alpha into FADE steps, each drawn with a dithered copy of the texture ("name~step")."""
     out = {}
     for key, (verts, tris) in mats.items():
-        if not key[2] or not DITHER and all(v[8] > .95 for v in verts):
+        if not key[2] or "~" in key[0] or not DITHER and all(v[8] > .95 for v in verts):
             out[key] = (verts, tris)
             continue
         verts, tris = refine(verts, tris)
@@ -139,6 +151,158 @@ def fade_levels(mats):
                     ids.setdefault(i, len(ids))
             out[key if k == FADE and not DITHER else (f"{key[0]}~{k}", *key[1:])] = ([verts[i] for i in ids], [tuple(ids[i] for i in t) for t in ts])
     return out
+
+
+_masks = {}
+def mask_at(path, u, v):
+    """green, blue of a BC1 mask texture (nearest texel)"""
+    if path not in _masks:
+        w, h, _, fmt = (int(x) for x in {l.split()[0]: l.split() for l in open(path.parent / "textures.txt")}[path.stem][1:5])
+        assert fmt == 71, (path, fmt)
+        _masks[path] = (w, h, path.read_bytes(), {})
+    w, h, data, blocks = _masks[path]
+    x, y = int(u % 1 * w) % w, int(v % 1 * h) % h
+    b = y // 4 * (w // 4) + x // 4
+    if b not in blocks:
+        c0, c1, bits = struct.unpack_from("<HHI", data, 8 * b)
+        p, q = (((c >> 5 & 63) / 63, (c & 31) / 31) for c in (c0, c1))
+        mix = lambda t: tuple(i * (1 - t) + j * t for i, j in zip(p, q))
+        blocks[b] = ((p, q, mix(1 / 3), mix(2 / 3)) if c0 > c1 else (p, q, mix(.5), (0.0, 0.0)), bits)
+    pal, bits = blocks[b]
+    return pal[bits >> 2 * (y % 4 * 4 + x % 4) & 3]
+
+
+def terrain_layers(mats, exp):
+    """GTA V ground = 4 textures mixed by vertex colour (green, blue) or, where alpha is 0, by a mask texture: weights
+    (1-g)(1-b), (1-g)b, g(1-b), gb. Here: each triangle opaque with its lowest layer, the others over it as dithered steps."""
+    out = {}
+    for key, (verts, tris) in mats.items():
+        if not key[1].startswith("T:"):
+            a = out.setdefault(key, ([], [])); o = len(a[0])
+            a[0].extend(verts); a[1].extend(tuple(i + o for i in t) for t in tris)
+            continue
+        *names, mask = key[1][2:].split("|")
+        layers = [tuple(n.split(",")) for n in names]
+        mpath = exp / "tex" / f"{mask}.bin" if mask != "-" else None
+
+        def weights(v):
+            g, b, a = v[9], v[10], v[11]
+            if mpath and a < .99:
+                q = [mask_at(mpath, v[12] + dx * MASK_SOFT, v[13] + dy * MASK_SOFT) for dx, dy in MASK_POINTS]
+                mg, mb = sum(x[0] for x in q) / len(q), sum(x[1] for x in q) / len(q)
+                g, b = mg * (1 - a) + g * a, mb * (1 - a) + b * a
+            return ((1 - g) * (1 - b), (1 - g) * b, g * (1 - b), g * b)
+        verts, W, mid, stack, done = list(verts), {}, {}, list(tris), []
+        w_of = lambda i: W[i] if i in W else W.setdefault(i, weights(verts[i]))
+        def halve(t, at):
+            a, b, c = t[at], t[(at + 1) % 3], t[(at + 2) % 3]
+            e = (min(a, b), max(a, b))
+            if e not in mid:
+                mid[e] = len(verts)
+                verts.append([(p + q) / 2 for p, q in zip(verts[a], verts[b])])
+            return (mid[e], b, c), (a, mid[e], c)
+
+        def mixed(i, j, d):  # does the mix change along this edge?
+            wi = w_of(i)
+            if max(abs(a - b) for a, b in zip(wi, w_of(j))) > .2:
+                return True
+            if mpath and min(verts[i][11], verts[j][11]) < .9:
+                n = min(8, int(d / BLEND_EDGE) + 1)
+                return any(max(abs(a - b) for a, b in zip(wi, weights([p + (q - p) * m / n for p, q in zip(verts[i], verts[j])]))) > .2
+                           for m in range(1, n))
+            return False
+        known = {}
+        while stack:  # cut the longest edge while the mix changes along any edge, down to BLEND_EDGE metres
+            t = stack.pop()
+            ds = [math.dist(verts[t[k]][:3], verts[t[(k + 1) % 3]][:3]) for k in range(3)]
+            at = max(range(3), key=lambda k: ds[k])
+            cut = False
+            if ds[at] > BLEND_EDGE:
+                for k in range(3):
+                    i, j = t[k], t[(k + 1) % 3]
+                    e = (min(i, j), max(i, j))
+                    if e not in known:
+                        known[e] = ds[k] > BLEND_EDGE / 2 and mixed(*e, ds[k])
+                    cut = cut or known[e]
+            if cut:
+                stack += halve(t, at)
+            else:
+                done.append(t)
+        stack, done = done, []
+        while stack:  # neighbours of a cut edge are cut at the same point: no cracks
+            t = stack.pop()
+            at = next((k for k in range(3) if (min(t[k], t[(k + 1) % 3]), max(t[k], t[(k + 1) % 3])) in mid), None)
+            if at is None:
+                done.append(t)
+            else:
+                stack += halve(t, at)
+        ids = {}
+
+        def add(k, t, lift):
+            vs, ts = out.setdefault(k, ([], []))
+            r = []
+            for i in t:
+                if (k, i) not in ids:
+                    ids[k, i] = len(vs)
+                    v = verts[i]
+                    vs.append([v[0] + v[3] * lift, v[1] + v[4] * lift, v[2] + v[5] * lift] + v[3:8] + [1.0])
+                r.append(ids[k, i])
+            ts.append(tuple(r))
+        for t in done:
+            w, below, base = [sum(q) / 3 for q in zip(*(w_of(i) for i in t))], 0.0, True
+            for n, (dif, nrm) in enumerate(layers):
+                if w[n] < .06:
+                    continue
+                below += w[n]
+                step = FADE if base else max(1, min(FADE, round(w[n] / below * FADE)))
+                add((dif if step == FADE else f"{dif}~{step}", nrm, int(step != FADE)), t, 0 if base else .004 * n)
+                base = False
+    return out
+
+
+def river_ice(mats):
+    """GTA V's river ice is dark and glossy; the VI material is matt. So the clear ice is see-through (fine dither) over a river bed."""
+    out = {}
+    for key, (verts, tris) in mats.items():
+        k = key
+        if key[0].partition("~")[0] in ICE:
+            if key[0] == "plg_dc_frozenriver_01" and not key[2]:
+                b = out.setdefault((BED, ICE[0] + "_n", 0), ([], []))
+                o = len(b[0])
+                b[0].extend([v[0], v[1], v[2] - BED_DEPTH, *v[3:]] for v in verts)
+                b[1].extend(tuple(i + o for i in t) for t in tris)
+            k = (key[0].partition("~")[0] + "~ice" + (key[0].partition("~")[2] or str(FADE)), key[1], 1)
+        a = out.setdefault(k, ([], []))
+        o = len(a[0])
+        a[0].extend(verts)
+        a[1].extend(tuple(i + o for i in t) for t in tris)
+    return out
+
+
+def ice_texture(name, data, w, h, levels, fmt, step):
+    """-> BC3: dark texels (clear ice) keep ICE_CLEAR of their coverage, white ones (snow) all; per-texel noise so it blends to glass."""
+    import random
+    rnd, out, o, n = random.Random(name), bytearray(), 0, 8 if fmt == 71 else 16
+    edge = patches(name.partition("~")[0], w, h) if step < FADE else None
+    w0 = w
+    for m in range(levels):
+        bw, bh = max(1, (w + 3) // 4), max(1, (h + 3) // 4)
+        for b in range(bw * bh):
+            blk = data[o + b * n + n - 8:o + b * n + n]
+            c0, c1, ix = struct.unpack("<HHI", blk)
+            l0, l1 = (((c >> 11) / 31 * .3 + (c >> 5 & 63) / 63 * .6 + (c & 31) / 31 * .1) for c in (c0, c1))
+            pal = (l0, l1, (2 * l0 + l1) / 3, (l0 + 2 * l1) / 3)
+            bits = 0
+            for k in range(16):
+                a = ICE_CLEAR + (1 - ICE_CLEAR) * max(0.0, min(1.0, (pal[ix >> 2 * k & 3] - .38) / .3))
+                if edge:
+                    x, y = (b % bw * 4 + k % 4) << m, (b // bw * 4 + k // 4) << m
+                    a = a if edge[min(len(edge) - 1, y * w0 + x)] < step / FADE else 0
+                bits |= (0 if rnd.random() < a else 1) << 3 * k
+            out += b"\xff\x00" + bits.to_bytes(6, "little") + blk
+        o += bw * bh * n
+        w, h = max(1, w // 2), max(1, h // 2)
+    return bytes(out)
 
 
 _noise = {}
@@ -233,7 +397,7 @@ def main():
     if not mats:
         print("empty tile")
         return 1
-    mats = fade_levels(mats)
+    mats = river_ice(fade_levels(terrain_layers(mats, exp)))
     order = sorted(mats)
     for i in range(0, len(order), CHUNK_MATS):  # name.zdr, name_b.zdr, name_c.zdr ...
         o = Path(out)
@@ -485,11 +649,21 @@ def embed_shared(s, g, uses):
         w, h, levels, fmt = (int(x) for x in info[tdir][base][1:5])
         data = (tdir / f"{base}.bin").read_bytes()
         bpb = 8 if fmt in (71, 80) else 16  # bytes per 4x4 block: DXT1/ATI1 8, DXT5/ATI2 16
-        while max(w, h) > (min(MAX_TEX, 256) if step else MAX_TEX) and levels > 1:  # drop the top mip: 1/4 of the memory per step
+        while max(w, h) > (min(MAX_TEX, 256) if step and step[:3] != "ice" else MAX_TEX) and levels > 1:  # drop the top mip: 1/4 of the memory per step
             data = data[max(1, (w + 3) // 4) * max(1, (h + 3) // 4) * bpb:]
             w, h, levels = max(1, w // 2), max(1, h // 2), levels - 1
         if step and fmt in (71, 77):
-            data, fmt = fade_texture(name, data, w, h, levels, fmt, int(step)), 77
+            cache = Path(__file__).parent.parent / "out/texcache" / f"{tdir.parent.name}_{name}_{w}x{h}_{fmt}.bin"
+            if cache.exists():
+                data = cache.read_bytes()
+            else:
+                data = (ice_texture(name, data, w, h, levels, fmt, int(step[3:])) if step[:3] == "ice"
+                        else fade_texture(name, data, w, h, levels, fmt, int(step)))
+                cache.parent.mkdir(exist_ok=True)
+                tmp = cache.with_suffix(f".{os.getpid()}")
+                tmp.write_bytes(data)
+                os.replace(tmp, cache)
+            fmt = 77
         tiled, mips = vitex.tiled_chain(data, w, h, fmt, levels)
         uname = f"vc2vi_{v2vi.TEX_PREFIX}_{name.lower()}"
         h64, key = mm3.mm3_64(uname), joaat(uname)

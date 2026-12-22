@@ -79,8 +79,11 @@ def vertex_blob(template_hdr, vs, colour=b"\xff\xff\x01\xff"):
     # Seen in game 2026-12-21: parts with another axis than z here came out lying down or up in the sky, so always z.
     a = 2
     order = ((a + 1) % 3, (a + 2) % 3, a)
-    smn = [mn[k] for k in order]
-    step = [span[order[0]] / 0xFFFFFF, span[order[1]] / 0xFFFFFF, span[order[2]] / 0xFFFF]
+    # one ruler for all parts (steps are powers of two, origins whole metres): with a ruler per part, borders did not meet (dark lines)
+    lo = [math.floor(mn[k]) for k in range(3)]
+    two = lambda length, bits, finest: max(finest, 2.0 ** math.ceil(math.log2(length / bits)))
+    smn = [float(lo[k]) for k in order]
+    step = [two(max(mx[k] - lo[k], 1e-6), bits, finest) for k, bits, finest in zip(order, (0xFFFFFF, 0xFFFFFF, 0xFFFF), (2.0 ** -15, 2.0 ** -15, 2.0 ** -9))]
     # stream order as on stock VI props: position, normal, slot 6, slot 8, colour, uv
     o_pos, o_nrm = 0x80, 0x80 + 8 * n
     o_c2 = o_nrm + 4 * n         # slot 6, fmt 0x26: ff000000 on stock props

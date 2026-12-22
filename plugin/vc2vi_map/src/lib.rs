@@ -5,6 +5,10 @@
 //! Our land, roads and buildings are packed into the sea file of the same cell. This plugin gives the empty cells of the
 //! layers terrain / routes / buildings listed in `vc2vi_map.txt` the file index of the sea cell:
 //!     <row> <column> <layer> [layer...]      (row, column = floor(y / 1024), floor(x / 1024))
+//! Names on the map: `vc2vi_labels.txt` holds lines
+//!     <style> <x> <y> <z> <name>      (style: far, town, area, spot; # starts a comment)
+//! The words go into free slots of the game's own text tables, and the game gets a longer copy of its label list
+//! (stock labels first), so the names are drawn, scaled and faded exactly like the stock ones.
 //! Only cells without a file are written. Plain ASI for build 1.0.2.1 (checked by PE timestamp); log: vc2vi_map.log.
 use std::ffi::c_void;
 use std::fs::OpenOptions;
@@ -167,10 +171,190 @@ fn apply(base: usize, cells: &[Cell]) -> Option<usize> {
     Some(done)
 }
 
+// ---- names on the map ----
+const LABEL_ROOT: usize = 0x745_72D0; // +0x199D0 -> +0x20 -> settings of the map; +0x88 labels, +0x90 count, +0x92 capacity
+const LABEL: usize = 0x40; // +0 two pointers to the resolved style, +0x10 text key, +0x14 style, +0x20 position (x y z x)
+const TEXT_COUNT: usize = 0xAB4_449C; // loaded text groups: count, then at +4 the list of ids (u32 serial, u32 slot)
+const TEXT_IDS: usize = 0xAB4_44A0;
+const TEXT_GROUPS: usize = 0xAB4_4480; // slot -> group (+4 number of files, +8 files: u32 ?, u32 file)
+const TEXT_POOL: usize = 0xAB4_4380; // +8 first file, +0x38 items, +0x40 item size, +0x44 item count, +0x60 used bits
+const PROBE: u32 = 0xC688_1960; // text key of a stock map label: marks the tables that hold map names
+const GROUP: usize = 0x110; // 16 control bytes, 16 x (u32 key, u32 0, pointer to the record {vtable, words})
+
+struct Name {
+    style: u32,
+    at: [f32; 3],
+    key: u32,
+    record: usize, // {vtable, words}, made when the vtable is known; never freed
+    words: usize,
+}
+
+fn joaat(s: &str) -> u32 {
+    let mut h = 0u32;
+    for b in s.bytes() {
+        h = h.wrapping_add(b.to_ascii_lowercase() as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
+fn load_names(dir: &PathBuf) -> Vec<Name> {
+    let text = std::fs::read_to_string(dir.join("vc2vi_labels.txt")).unwrap_or_default();
+    let mut out: Vec<Name> = Vec::new();
+    for line in text.lines() {
+        let f: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let style = match f[0] {
+            "far" => 0x9A93_03E1,  // DISTRITO VICE-DALE
+            "town" => 0x0E44_F290, // Ambrosia
+            "area" => 0x345F_7FDE, // Washington Beach
+            "spot" => 0x04B0_B62D, // Casanova Island
+            _ => continue,
+        };
+        let (Ok(x), Ok(y), Ok(z)) = (f[1].parse(), f[2].parse(), f[3].parse()) else { continue };
+        let words = f[4..].join(" ");
+        let key = joaat(&format!("vc2vi_map_{words}"));
+        if out.iter().any(|n| n.key == key) {
+            continue; // the game keeps one label for each text key
+        }
+        let words = Box::leak(format!("{words}\0").into_bytes().into_boxed_slice()).as_ptr() as usize;
+        out.push(Name { style, at: [x, y, z], key, record: 0, words });
+    }
+    out
+}
+
+/// Where the text `key` is in a table: the address of its slot.
+fn find_text(groups: usize, count: u32, key: u32) -> Option<usize> {
+    let mut g = key >> 7;
+    for _ in 0..count.min(64) {
+        g &= count - 1;
+        let at = groups + g as usize * GROUP;
+        let ctrl = get::<[u8; 16]>(at)?;
+        for i in 0..16 {
+            let slot = at + 16 + 16 * i;
+            if ctrl[i] == (key & 0x7F) as u8 && get::<u32>(slot)? == key {
+                return Some(slot);
+            }
+        }
+        if ctrl.contains(&0x80) {
+            return None;
+        }
+        g += 1;
+    }
+    None
+}
+
+fn add_text(groups: usize, count: u32, key: u32, record: usize) -> bool {
+    let mut g = key >> 7;
+    for _ in 0..8 {
+        g &= count - 1;
+        let at = groups + g as usize * GROUP;
+        let Some(ctrl) = get::<[u8; 16]>(at) else { return false };
+        // keep one slot free: a full group would send every later search on to the next one
+        if let Some(i) = ctrl.iter().position(|c| *c == 0x80) {
+            let slot = at + 16 + 16 * i;
+            if !writable(at, GROUP) {
+                return false;
+            }
+            unsafe {
+                ((slot + 8) as *mut usize).write_volatile(record);
+                (slot as *mut u64).write_volatile(key as u64);
+                std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                ((at + i) as *mut u8).write_volatile((key & 0x7F) as u8);
+            }
+            return true;
+        }
+        g += 1;
+    }
+    false
+}
+
+/// Text tables that are loaded now: (groups, number of groups).
+fn text_tables(base: usize) -> Option<Vec<(usize, u32)>> {
+    let pool = base + TEXT_POOL;
+    let (first, items) = (get::<u32>(pool + 8)?, ptr(pool + 0x38)?);
+    let (size, total, used) = (get::<u32>(pool + 0x40)? as usize, get::<u32>(pool + 0x44)?, ptr(pool + 0x60)?);
+    let (ids, groups) = (ptr(base + TEXT_IDS)?, ptr(base + TEXT_GROUPS)?);
+    let mut out = Vec::new();
+    for i in 0..get::<u32>(base + TEXT_COUNT)?.min(256) as usize {
+        let Some(group) = get::<u32>(ids + 8 * i + 4).and_then(|s| ptr(groups + 8 * s as usize)) else { continue };
+        let (Some(n), Some(files)) = (get::<u32>(group + 4), ptr(group + 8)) else { continue };
+        for k in 0..n.min(16) as usize {
+            let Some(file) = get::<u32>(files + 8 * k + 4).filter(|f| !f & 0xFFF_FFFF != 0) else { continue };
+            let item = file.wrapping_sub(first) & 0x3F_FFFF;
+            if item >= total || get::<u8>(used + item as usize / 8).map_or(true, |b| b >> (item & 7) & 1 == 0) {
+                continue;
+            }
+            let Some(table) = ptr(items + item as usize * size).and_then(ptr) else { continue };
+            let (Some(count), Some(first_group)) = (get::<u32>(table), ptr(table + 8)) else { continue };
+            if count.is_power_of_two() && count <= 0x10_0000 {
+                out.push((first_group, count));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Puts the words into every table that holds map names. Returns how many were added; None while no table is there.
+fn apply_texts(base: usize, names: &mut [Name]) -> Option<usize> {
+    let (mut added, mut seen) = (0, false);
+    for (groups, count) in text_tables(base)? {
+        let Some(vtable) = find_text(groups, count, PROBE).and_then(|s| ptr(s + 8)).and_then(ptr) else { continue };
+        seen = true;
+        for n in names.iter_mut() {
+            if n.record == 0 {
+                n.record = Box::leak(Box::new([vtable, n.words])).as_ptr() as usize;
+            }
+            if find_text(groups, count, n.key).is_none() && add_text(groups, count, n.key, n.record) {
+                added += 1;
+            }
+        }
+    }
+    seen.then_some(added)
+}
+
+/// Gives the game its label list with our names at the end.
+fn apply_labels(base: usize, names: &[Name], mine: &mut usize) -> Option<usize> {
+    let settings = ptr(ptr(ptr(base + LABEL_ROOT)? + 0x199D0)? + 0x20)?;
+    let at = settings + 0x88;
+    let (list, count) = (ptr(at)?, get::<u16>(at + 8)? as usize);
+    if list == *mine || count == 0 || count > 1024 || !readable(list, count * LABEL) || !writable(at, 12) {
+        return None;
+    }
+    let mut all = unsafe { std::slice::from_raw_parts(list as *const [u64; LABEL / 8], count) }.to_vec();
+    for n in names {
+        // a stock label of the same style, with its style already looked up by the game
+        let model = all[..count].iter().find(|l| (l[2] >> 32) as u32 == n.style && l[0] != 0 && l[1] != 0)?;
+        let mut l = *model;
+        l[2] = n.key as u64 | (n.style as u64) << 32;
+        let [x, y, z] = n.at.map(|v| v.to_bits() as u64);
+        l[4] = x | y << 32;
+        l[5] = z | x << 32;
+        all.push(l);
+    }
+    let total = all.len();
+    let new = Box::leak(all.into_boxed_slice()).as_ptr() as usize;
+    unsafe {
+        // the pointer first: the old count is right for both lists
+        (at as *mut usize).write_volatile(new);
+        ((at + 10) as *mut u16).write_volatile(total as u16);
+        ((at + 8) as *mut u16).write_volatile(total as u16);
+    }
+    *mine = new;
+    Some(names.len())
+}
+
 fn run() {
     let dir = here();
     let cells = load_cells(&dir);
-    log(&dir, &format!("vc2vi_map: started, {} cell(s)", cells.len()));
+    let mut names = load_names(&dir);
+    let mut labels = 0;
+    log(&dir, &format!("vc2vi_map: started, {} cell(s), {} name(s)", cells.len(), names.len()));
     let base = loop {
         if let Some(b) = find_game() {
             break b;
@@ -183,7 +367,20 @@ fn run() {
         if let Some(n) = apply(base, &cells).filter(|n| *n > 0) {
             log(&dir, &format!("{n} layer cell(s) given their file"));
         }
-        std::thread::sleep(std::time::Duration::from_secs(2));
+        let texts = apply_texts(base, &mut names);
+        if let Some(n) = texts.filter(|n| *n > 0) {
+            log(&dir, &format!("{n} text(s) added"));
+        }
+        // The label list can only be reached while the map is open, so look often. The words come first: no label
+        // without its text.
+        for _ in 0..20 {
+            if texts.is_some() {
+                if let Some(n) = apply_labels(base, &names, &mut labels) {
+                    log(&dir, &format!("{n} name(s) put on the map"));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }
 

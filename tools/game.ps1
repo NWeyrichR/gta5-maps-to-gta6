@@ -59,6 +59,11 @@ switch ($cmd) {
   $g = Get-Game; if (-not $g) { 'not running'; exit 1 }
   if (-not (Set-Front $g.MainWindowHandle)) { 'could not focus the game; no key sent'; exit 1 }
   $vk,$sc = $arg -split ','; [W]::keybd_event([byte]$vk,[byte]$sc,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [W]::keybd_event([byte]$vk,[byte]$sc,2,[UIntPtr]::Zero); "key $vk sent" }
+ 'steal' {  # F at a car door, then R quickly for 6 s: the driver fights back
+  $g = Get-Game; if (-not $g) { 'not running'; exit 1 }
+  if (-not (Set-Front $g.MainWindowHandle)) { 'could not focus the game; no key sent'; exit 1 }
+  [W]::keybd_event(70,33,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [W]::keybd_event(70,33,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 300
+  for ($i = 0; $i -lt 55; $i++) { [W]::keybd_event(82,19,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 55; [W]::keybd_event(82,19,2,[UIntPtr]::Zero); Start-Sleep -Milliseconds 50 }; 'steal sent' }
  'wheel' {  # notches, negative = towards you
   $g = Get-Game; if (-not $g) { 'not running'; exit 1 }
   if (-not (Set-Front $g.MainWindowHandle)) { 'could not focus the game'; exit 1 }
