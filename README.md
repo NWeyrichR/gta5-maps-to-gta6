@@ -1,12 +1,21 @@
-# North Yankton in GTA VI
+# GTA V maps in GTA VI
 
-Test port of **North Yankton** (GTA V) to **GTA VI** on PC, as an island at sea.
+Tools, scripts and notes for exporting maps from **GTA V** to **GTA VI** on PC: models, textures, collision, lights, traffic, place names and the 3D pause map.
 It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 
 > This repository holds **only the tools, scripts, plugin and documentation**.
 > The converted models, textures and collision come from Rockstar's files and are **not** on GitHub. Anyone who owns both games can generate them with the scripts here.
 
-## What is in it
+## Maps
+
+| Map | State |
+|---|---|
+| North Yankton | works, as an island at sea; details below |
+| Sandy Shores and the Alamo Sea | in progress |
+
+The guides in `docs` use North Yankton as the worked example.
+
+## North Yankton: what is in it
 
 | Part | State |
 |---|---|
@@ -18,7 +27,7 @@ It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 | 252 original lamps, lit at dusk and visible from afar | works |
 | Hills hiding Leonida on the horizon | works from the ground; from high up the city still shows |
 
-## Where it is
+## North Yankton: where it is
 
 Centre of the island: `4500 4250 73`. The playable part runs from x 1400 to 5400 and from y 3750 to 5750.
 
@@ -50,7 +59,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [Tools](docs/TOOLS.md): what each script does
 - [History](docs/HISTORY.md): what was tried, what failed and what worked
 
-**The project**
+**How the maps are made**
 
 - [How it works](docs/HOW-IT-WORKS.md): conversion, tiles, collision, streaming
 - [Night lights](docs/LIGHTS.md): how the game draws distant lights, and how ours were added
