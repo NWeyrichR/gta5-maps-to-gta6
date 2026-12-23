@@ -71,6 +71,12 @@ One layer per triangle left hard-edged triangles all over Mount Chiliad. `bake.p
 
 The soft gleam of the hills at a low sun is not the shine texture: an all-black one looks the same as none, and white, green and blue only add gleam.
 
+## Sand on the asphalt
+
+GTA V lays sand, dirt and cracks over its town roads as see-through pictures. The material used here has no soft transparency, so they were drawn dithered: grainy sand all over the road, and cracks that looked like rows of teeth. `patch_sand.py` takes the sand and dirt out of the draw passes of finished tiles, and keeps only the parts of the cracks that are at full strength. 136 materials in 42 files. Painted lines and road edges stay. `what_is_at.py x y` tells which pictures lie at a place.
+
+![Road in Sandy Shores](photos/sandy-asphalt.jpg)
+
 ## Memory
 
 An 8 GB card is the limit. `mem_size.py` prints what the pieces take once unpacked. All full tiles together are 8.4 GB, and the game closed twice without a message: with full tiles kept up to 800 m away, and again with 540 m (last reading: 7.1 GB of graphics memory).
