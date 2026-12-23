@@ -124,3 +124,18 @@ Patches of sand and cracks looked as if they floated. Their height was not the r
 | 0x2000, 0x4000 | not clear in our pictures |
 
 Decals now use `0xF700`. `DECAL_TEST=3,5,6,7` in `ny_build.py` makes the strips again.
+
+`patch_decals.py` changes the mask in finished tiles, so they need no rebuild. Small decals that share a texture sheet with plants or fences keep their shadow there; tiles built from now on have separate sheets.
+
+**Still open:** on Mount Chiliad the full version is drawn, but where two ground textures meet the edge follows the triangles.
+
+## 13. Tests without Leonida (23 December 2026)
+
+| Test | Result |
+|---|---|
+| 95 s at 4900, 6600, where the border killed after 61 s | alive |
+| 85 s at 5250, 5000, outside the box of the world | alive |
+| Highway by Paleto Bay | 15 cars, 24 to 29 m/s near the player, at most 0.2 m beside the lane, nobody on foot |
+| Video memory | 5.8 GB on the highway and on the mountain |
+
+Invincibility was on in the border tests, as it was when the border killed.

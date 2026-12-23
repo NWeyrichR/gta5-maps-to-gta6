@@ -388,7 +388,10 @@ local function begin(px, py)
     local x, y, _, h = on_road(s, dir, side)
     local z = ground(s, dir, side)
     if (x - px) ^ 2 + (y - py) ^ 2 < (near[1] * 0.8) ^ 2 then return end -- the road can bend back
-    for _, o in ipairs(list) do if o.kind == kind and o.x and (o.x - x) ^ 2 + (o.y - y) ^ 2 < (kind == "car" and 1225 or 400) then return end end
+    for _, o in ipairs(list) do
+        local room = kind == "walk" and 400 or many == FAST_CARS and (o.dir ~= dir or o.lane ~= lane) and 200 or 1225 -- another lane needs less room
+        if o.kind == kind and o.x and (o.x - x) ^ 2 + (o.y - y) ^ 2 < room then return end
+    end
     if kind == "car" then
         if #lost > 0 and #pool == 0 then return end -- one is still on its way
         local v = closest_car(x, y, z, 14.0)
@@ -848,7 +851,11 @@ vise.on_tick(function()
     end
     if tick % 5 ~= 0 then return end
     local here = on and px > 1350 and px < 5200 and py > 3250 and py < 7700 and pz > -3
-    if here and not busy and tick % 30 == 0 then begin(px, py) end
+    if here and not busy and tick % (many == FAST_CARS and 10 or 30) == 0 then
+        for _ = 1, many == FAST_CARS and 4 or 1 do -- a highway empties fast: several places are tried
+            if not busy then begin(px, py) end
+        end
+    end
     -- one of them per pass
     local n = #list
     if n > 0 then
@@ -898,7 +905,8 @@ vise.on_tick(function()
             table.insert(t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - rz, tonumber(speed) or -1, tostring(o.lane), right * o.dir - place(along, o.dir, o.lane)))
         end end
         log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d woken %d hidden %d taken %d hits %d passes %d free %d depot %d again %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
-            made.noseat, made.stuck, made.orphans, #trash, made.woken or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, table.concat(t, ", "))
+            made.noseat, made.stuck, made.orphans, #trash, made.woken or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, "")
+        for i = 1, #t, 4 do log("  %s", table.concat(t, ", ", i, math.min(i + 3, #t))) end -- VISE cuts long lines
     end
 end)
 

@@ -1,0 +1,4 @@
+# packages of the level that are left out (! keeps one)
+levels/americas/map/terrain/
+levels/americas/map/environment/island_01/
+!fh_shl_metadata.rpf

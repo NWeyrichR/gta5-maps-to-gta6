@@ -57,6 +57,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [GTA VI file formats](docs/FORMATS.md): RSC8, drawables, textures, collision, types
 - [How the game and VISE behave](docs/GAME-AND-VISE.md): limits, functions, crashes and addresses
 - [Starting the game without its own map](docs/LEVEL.md): what a level is made of, and how Leonida is left out
+- [The roads of GTA VI](docs/ROADS.md): the format the native traffic reads
 - [Tools](docs/TOOLS.md): what each script does
 - [History](docs/HISTORY.md): what was tried, what failed and what worked
 
