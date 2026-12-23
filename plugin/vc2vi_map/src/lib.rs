@@ -396,12 +396,14 @@ fn apply_labels(base: usize, names: &[Name], mine: &mut usize) -> Option<usize> 
 
 const MAP_STORE: usize = 0xA02_4230; // CMapDataStore: +8 first streaming index; the boxes start at +0xC8
 const HANDLES: usize = 0xABC_C598; // streaming index -> file handle (below 0x10000: a loose file)
-/// Slots of the stock maps we replace, with their stock box (x y z: offset from the centre, half size): distant lights, light on the ground,
-/// and the two that hold our pieces as entities (tools/make_map.py).
-const OUR_MAPS: [(usize, [i16; 6]); 2] = [
-    (53228, [0, 5514, 0, 5692, 0, 41]),
-    (53816, [0, 5514, 0, 5692, 0, 41]),
-];
+/// The two stock maps we replace for the lamps, by 64-bit name (distant lights, light on the ground), and their stock box (x y z: offset from the
+/// centre, half size). Their slots are looked up: they move when packages of the level are left out.
+const LIGHTS: [u64; 2] = [0x05ec314000e49508, 0xac2e165c8593e29a];
+const LIGHT_BOX: [i16; 6] = [0, 5514, 0, 5692, 0, 41];
+static LIGHT_SLOTS: [AtomicUsize; 2] = [AtomicUsize::new(usize::MAX), AtomicUsize::new(usize::MAX)];
+fn is_light(slot: usize) -> bool {
+    LIGHT_SLOTS.iter().any(|s| s.load(Relaxed) == slot)
+}
 // Our own scenery (tools/gen_map.py), found by 64-bit name: near, far and coarse level of detail. They only load when a script asks.
 const ENTRIES: usize = 0x38; // store: records of 0x30 bytes, +0x18 = 64-bit name
 const SCENERY: [u64; 3] = [0x5a2a4dbd728be8dc, 0xd3372bd3fc0eafd4, 0xa697c6e4b050a4a9];
@@ -444,7 +446,7 @@ fn apply_light_boxes(base: usize) -> usize {
         }
         Some(())
     };
-    OUR_MAPS.iter().filter(|(slot, stock)| one(*slot, *stock).is_some()).count()
+    LIGHT_SLOTS.iter().filter(|s| s.load(Relaxed) != usize::MAX && one(s.load(Relaxed), LIGHT_BOX).is_some()).count()
 }
 
 fn find_scenery(base: usize) -> Option<[usize; 3]> {
@@ -459,6 +461,9 @@ fn find_scenery(base: usize) -> Option<[usize; 3]> {
         let name = unsafe { ((entries + 0x30 * slot + 0x18) as *const u64).read_unaligned() };
         if let Some(k) = SCENERY.iter().position(|n| *n == name) {
             found[k] = slot;
+        }
+        if let Some(k) = LIGHTS.iter().position(|n| *n == name) {
+            LIGHT_SLOTS[k].store(slot, Relaxed);
         }
     }
     found.iter().all(|s| *s != usize::MAX).then_some(found)
@@ -523,7 +528,7 @@ fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
     let column = |o: usize| ptr(store + 0xC8 + o).filter(|p| writable(*p, 4 * count));
     let (Some(cx), Some(cy), Some(reach)) = (column(0x50), column(0x60), column(0x80)) else { return 0 };
     let mut n = 0;
-    for slot in (0..count).filter(|s| OUR_MAPS.iter().all(|m| m.0 != *s) && !ours.contains(s)) {
+    for slot in (0..count).filter(|s| !is_light(*s) && !ours.contains(s)) {
         let at = |p: usize| (p + 4 * slot) as *mut f32;
         let (x, y, r2) = unsafe { (at(cx).read_unaligned(), at(cy).read_unaligned(), at(reach).read_unaligned()) };
         let dx = (PORTED[0] - x).max(x - PORTED[2]).max(0.0);
@@ -559,7 +564,7 @@ fn alone(base: usize, ours: &[usize; 3], kept: &mut Vec<(usize, f32)>) -> i64 {
         return -n;
     }
     let mut n = 0;
-    for slot in (0..count).filter(|s| OUR_MAPS.iter().all(|m| m.0 != *s) && !ours.contains(s)) {
+    for slot in (0..count).filter(|s| !is_light(*s) && !ours.contains(s)) {
         let r2 = unsafe { cell(slot).read_unaligned() };
         if r2.is_finite() && r2 > 0.02 {
             kept.push((slot, r2));
@@ -760,7 +765,7 @@ fn run() {
         if scenery.is_none() {
             scenery = find_scenery(base);
             if let Some(s) = scenery {
-                log(&dir, &format!("our scenery is in slots {s:?}"));
+                log(&dir, &format!("our scenery is in slots {s:?}, the lamps in {} and {}", LIGHT_SLOTS[0].load(Relaxed), LIGHT_SLOTS[1].load(Relaxed)));
             }
         }
         for _ in 0..20 {
