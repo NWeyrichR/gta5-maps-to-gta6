@@ -149,3 +149,15 @@ The trace is in `%APPDATA%\app.skuza.vodka\logs\launcher.log`; the number after 
 | `0xA92E780` | drawable dictionary table |
 
 Executable date in the PE header: `0x6AF783D4`. The plugins check it before touching anything.
+
+## Map files on a hard disk
+
+VISE does not follow a junction inside `mods/stream` (it finds 0 assets), but `mods/stream` itself can be a junction to another disk. Measured with `tools/disk_bench.py`, two runs per disk, file cache dropped before each start, crossing the island at 70 m/s:
+
+| | SATA SSD | Hard disk |
+|---|---|---|
+| Full tiles around the start complete after | 10.9-11.2 s | 13.0-13.7 s |
+| Median load of a full tile while crossing | 282-287 ms | 341-397 ms |
+| Time with a full tile missing within 250 m, after setting off from a teleport | 0-0.5 s | 2.5-3 s |
+
+The simple version covered the ground in every run. Frame rate was not compared.
