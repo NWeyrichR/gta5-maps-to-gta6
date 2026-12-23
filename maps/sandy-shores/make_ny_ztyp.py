@@ -64,6 +64,7 @@ def main():
             struct.pack_into("<3f3f", tpl, o + 0x40, *mn, *mx)
             struct.pack_into("<3ff", tpl, o + 0x58, *c, r)
             struct.pack_into("<I", tpl, o + 0x68, FLAGS.get(nm, 0x1120000 if frag else 0))  # flags (stock solid props: 0x1000000 / 0x1120000)
+            if frag: struct.pack_into("<I", tpl, o + 0x3C, FLAGS.get(nm, 0x1120000))  # stock fragments have their flags here as well
             struct.pack_into("<f", tpl, o + 0x70, lod)
             # +0x74 txd, +0x78 name, +0x7C clip dict, +0x80 physics, +0x84 asset type, +0x88 asset name, +0x8C extra
             solid = Path(os.environ.get("BOUNDS", "D:/SANDY/out/ny/bounds"), nm + ".zbn").exists()  # physics dict = own name, as on stock models

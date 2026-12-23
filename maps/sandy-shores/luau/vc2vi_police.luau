@@ -2,6 +2,7 @@
 -- the player comes near and taken away when far. They are real officers: they react to crimes by themselves.
 local function call(fn, sig, ...) return pcall(vise.native.call, fn, sig, ...) end
 local NEAR, FAR = 170.0, 260.0
+local SETTLE = 24 -- rounds of 15 ticks in which a new car is put on the ground and painted
 local CARS = { -- model, presets (paint and lights); these are the sheriff's ones
     stanier = { "0xBF0A70C52349C98F", { 0x8BDE041C, 0x7F8AE636 } },
     lowline = { "0xE72C86983FEF4C16", { 0xFEB8CA15 } },
@@ -76,18 +77,28 @@ local function place(s, q) -- where someone stands: a point of the map, or besid
     local k = q[3] == "right" and 1 or -1
     return c[3] + fy * k * 1.35 + fx * 0.6, c[4] - fx * k * 1.35 + fy * 0.6, c[5], c[6] - 90 * k
 end
-local function clear(s)
-    for _, list in ipairs({ s.officers, s.parked }) do
-        for _, h in pairs(list) do
-            if exists(h) then
-                call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
-                call("ENTITY::DELETE_ENTITY", "buf->", buffer.fromstring(h))
-            end
-        end
+local trash = {} -- the game often ignores the first delete: keep asking until the handle is gone
+local function clear(s, me)
+    for _, h in pairs(s.officers) do table.insert(trash, { h = h, how = "PED::DELETE_PED", n = 0 }) end
+    local ok, mine = call("PED::GET_VEHICLE_PED_IS_USING", "h->h", me)
+    for i, h in pairs(s.parked) do -- the game never deletes cars: they wait here, frozen, and are used again
+        if ok and h == mine then s.parked[i] = nil else call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true) end
     end
-    s.gone = { at = tick + 120, list = {} }
-    for _, list in ipairs({ s.officers, s.parked }) do for _, h in pairs(list) do table.insert(s.gone.list, h) end end
-    s.officers, s.parked, s.on, s.next = {}, {}, false, 1
+    s.officers, s.on, s.next, s.settle = {}, false, 1, nil
+end
+local function empty_trash()
+    if #trash == 0 then return end
+    for i = #trash, 1, -1 do
+        local q = trash[i]
+        if exists(q.h) then
+            call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", q.h, false)
+            call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", q.h, true, true)
+            call(q.n % 2 == 0 and q.how or "ENTITY::DELETE_ENTITY", "buf->", buffer.fromstring(q.h))
+            q.n += 1
+        end
+        if not exists(q.h) then table.remove(trash, i) end
+    end
+    if #trash == 0 then log("everything taken away is gone") end
 end
 for _, s in ipairs(STATIONS) do s.officers, s.parked, s.on, s.next = {}, {}, false, 1 end
 
@@ -103,10 +114,10 @@ local function make(s) -- one car or person at a time
             local v = find_car(c[3], c[4], c[5], b.model)
             if v then
                 own(v)
+                call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", v, true)
                 call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", v, CARS[c[1]][2][c[2]])
-                call("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", v, false, 0, false)
                 s.parked[b.i] = v
-                s.settle = tick + 240
+                s.settle = SETTLE
                 s.next += 1
                 busy = nil
             end
@@ -128,7 +139,15 @@ end
 local function begin(s)
     local i = s.next
     if i <= #s.cars then
-        busy = { s = s, i = i, t = 0, step = "load", car = s.cars[i], model = CARS[s.cars[i][1]][1] }
+        local c = s.cars[i]
+        local old = s.parked[i]
+        if not (old and exists(old)) then old = find_car(c[3], c[4], c[5], CARS[c[1]][1]) end
+        if old then
+            s.parked[i], s.settle, s.next = old, SETTLE, i + 1
+            call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", old, true)
+        else
+            busy = { s = s, i = i, t = 0, step = "load", car = c, model = CARS[c[1]][1] }
+        end
     elseif i <= #s.cars + #s.people then
         local q = s.people[i - #s.cars]
         local x, y, z, h = place(s, q)
@@ -148,27 +167,44 @@ vise.on_tick(function()
     if not ok then return end
     local ok2, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
     if not ok2 then return end
+    empty_trash()
     for _, s in ipairs(STATIONS) do
-        if s.gone and tick > s.gone.at then
-            local left = 0
-            for _, h in ipairs(s.gone.list) do if exists(h) then left += 1 end end
-            log("%s: taken away, %d of %d still there", s.name, left, #s.gone.list)
-            s.gone = nil
-        end
-        local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
-        if s.on and d > FAR then
-            clear(s)
+        if s.on and (s.x - x) ^ 2 + (s.y - y) ^ 2 > FAR * FAR then
+            clear(s, me)
             s.told = false
-        elseif d < NEAR then
+        end
+    end
+    for _, s in ipairs(STATIONS) do
+        local d = math.sqrt((s.x - x) ^ 2 + (s.y - y) ^ 2)
+        if d < NEAR and #trash == 0 then
             s.on = true
-            if s.settle then -- a car made far away hangs in the air until its physics wake up
+            if d < 110 then -- a car that fell through ground that was not there yet comes back
+                for i, v in pairs(s.parked) do
+                    local ok3, vx, vy, vz = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", v, true)
+                    if ok3 and vz < s.cars[i][5] - 2 then
+                        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", v, true)
+                        call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", v, s.cars[i][3], s.cars[i][4], s.cars[i][5] + 1.0, false, false, false, 0.0)
+                        s.settle = SETTLE
+                    end
+                end
+            end
+            if s.settle and d < 110 then
                 for i, v in pairs(s.parked) do
                     local c = s.cars[i]
-                    if tick % 60 == 0 then call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", v, CARS[c[1]][2][c[2]]) end -- the first one is lost while the car still loads
-                    call("PHYSICS::ACTIVATE_PHYSICS", "h->", v)
-                    call("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", v, false, 0, false)
+                    local ok3, there = call("ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY", "h->b", v)
+                    if s.settle == SETTLE and not (ok3 and there == true) then break end -- no ground yet: the cars stay frozen
+                    if s.settle % 4 == 0 then call("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", "h,u32->", v, CARS[c[1]][2][c[2]]) end -- the first one is lost while the car still loads
+                    if s.settle == SETTLE then
+                        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", v, false)
+                        call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", v, c[3], c[4], c[5] + 1.0, false, false, false, 0.0)
+                        call("ENTITY::SET_ENTITY_HEADING", "h,f32->", v, math.rad(c[6]))
+                    end
+                    if s.settle > SETTLE - 6 then
+                        call("PHYSICS::ACTIVATE_PHYSICS", "h->", v)
+                        call("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", v, false, 0, false)
+                    end
+                    if i == #s.parked then s.settle = s.settle > 1 and s.settle - 1 or nil end
                 end
-                if tick > s.settle and d < 90 then s.settle = nil end
             end
             begin(s)
             if busy then return end

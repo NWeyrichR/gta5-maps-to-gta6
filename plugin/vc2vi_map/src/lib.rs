@@ -700,7 +700,8 @@ unsafe extern "system" fn set_health(call: *const *const u64) {
         ON_OUR_MAP => {
             HERE_AT.store(GetTickCount64(), Relaxed);
             make_areas();
-            return put_roads();
+            put_roads();
+            return put_ground();
         }
         _ => {}
     }
@@ -1061,6 +1062,103 @@ unsafe fn put_roads() {
     ROADS_IN.fetch_add(new.len(), Relaxed);
 }
 
+// ---- Static collision. The game keeps a list of its collision files (store "Static Bounds") with a box and a reach for each, and loads
+// what is near by itself. VISE opens our .zbn files but does not enter them (type 6 is left out), so we do that with the game's own function
+// and fill in the box, as the game does for its own from the archive. `vc2vi_static.txt`: name, box (min x y z, max x y z).
+const BOUNDS: usize = 0xAAD_3DA0; // +0x08 first streaming index, +0x9C slots, +0xC8 kinds (u16), +0xE0 half size, +0x100/110/120 centre, +0x130 squared reach
+const FILES: usize = 0x98D_4B30; // the manager of open files; the first of its list holds the loose ones
+const REGISTER: usize = 0x258_E220; // (out index, number of the file)
+const REGISTER_AT: (usize, &[u8]) = (0x258_E22C, &[0x48, 0x83, 0xEC, 0x48, 0x49, 0x89, 0xCE]); // behind the start, which VISE has replaced
+const KIND: u16 = 0; // bits 7-8: 0x80 = switched off; from bit 9 on the sort (0 = everything, always asked for)
+const MARGIN: f32 = 450.0; // metres around the box. The game's own 150 are for Leonida's small files; a car without ground is frozen, and patrol cars start 400 m away
+const REACH: usize = 0x1CC; // f32 in the store: these metres for files of sort 0 (then sort 1: 80, sort 2: 2000)
+struct Ground {
+    name: String,
+    low: [f32; 3],
+    high: [f32; 3],
+}
+static GROUND: std::sync::OnceLock<(usize, Vec<Ground>)> = std::sync::OnceLock::new();
+static GROUND_NEXT: AtomicUsize = AtomicUsize::new(0); // file to look at next; usize::MAX when through
+static GROUND_PUT: AtomicUsize = AtomicUsize::new(0);
+static GROUND_FAILED: AtomicUsize = AtomicUsize::new(0);
+const AT_ONCE: usize = 24; // files entered in one go, so no frame gets long
+fn load_ground(base: usize, dir: &PathBuf) -> usize {
+    let mut all = Vec::new();
+    for line in std::fs::read_to_string(dir.join("vc2vi_static.txt")).unwrap_or_default().lines() {
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let v: Vec<f32> = w.iter().skip(1).filter_map(|x| x.parse().ok()).collect();
+        if w.len() == 7 && v.len() == 6 {
+            all.push(Ground { name: w[0].to_lowercase(), low: [v[0], v[1], v[2]], high: [v[3], v[4], v[5]] });
+        }
+    }
+    let n = all.len();
+    if n > 0 && !(0..REGISTER_AT.1.len()).all(|k| get::<u8>(base + REGISTER_AT.0 + k) == Some(REGISTER_AT.1[k])) {
+        log(dir, "collision: the game's function looks different, left out");
+        return 0;
+    }
+    let _ = GROUND.set((base, all));
+    n
+}
+/// In the game's own thread, a few files each time.
+unsafe fn put_ground() {
+    let Some((base, all)) = GROUND.get() else { return };
+    let start = GROUND_NEXT.load(Relaxed);
+    if all.is_empty() || start == usize::MAX {
+        return;
+    }
+    let store = base + BOUNDS;
+    let device = ptr(base + FILES).and_then(|m| ptr(m + 0x10)).and_then(ptr).and_then(|c| ptr(c + 8));
+    let (Some(device), Some(first)) = (device, get::<u32>(store + 8)) else { return };
+    GROUND_NEXT.store(usize::MAX, Relaxed); // if this goes wrong it is not tried again
+    if start == 0 {
+        if get::<f32>(store + REACH) == Some(150.0) && writable(store + REACH, 4) {
+            ((store + REACH) as *mut f32).write_volatile(MARGIN);
+        }
+        log(&here(), "collision: the first ones go in ...");
+    }
+    let register: extern "system" fn(*mut u32, u32) = std::mem::transmute(base + REGISTER);
+    let (mut put, mut failed, mut next) = (0, 0, usize::MAX);
+    for i in start..0x1_0000usize {
+        if put + failed == AT_ONCE {
+            next = i;
+            break;
+        }
+        let Some(block) = ptr(device + 0x25A8 + 8 * (i >> 10)) else { break };
+        let entry = block + 0x30 * (i & 0x3FF);
+        if get::<u64>(entry) != Some(0x2F_3843_5352) {
+            continue; // "RSC8", version 47: collision
+        }
+        let Some(at) = ptr(entry + 0x20) else { continue };
+        let path: String = (0..260).map_while(|i| get::<u8>(at + i).filter(|c| *c != 0)).map(char::from).collect::<String>().to_lowercase();
+        let name = path.rsplit('/').next().unwrap_or("").trim_end_matches(".zbn");
+        let Some(g) = all.iter().find(|g| g.name == name) else { continue };
+        let mut index = u32::MAX;
+        register(&mut index, i as u32);
+        let slot = (index & 0x3F_FFFF).wrapping_sub(first & 0x3F_FFFF) as usize;
+        let slots = get::<u32>(store + 0x9C).unwrap_or(0) as usize;
+        let arrays: Vec<usize> = [0xC8, 0xE0, 0x100, 0x110, 0x120, 0x130].iter().filter_map(|o| ptr(store + o)).collect();
+        if index & 0xFFF_FFFF == 0xFFF_FFFF || slot >= slots || arrays.len() != 6 || !arrays[1..].iter().all(|a| writable(a + 4 * slot, 4)) || !writable(arrays[0] + 2 * slot, 2) {
+            failed += 1;
+            continue;
+        }
+        let half: Vec<u32> = (0..3).map(|k| ((g.high[k] - g.low[k]) / 2.0).ceil() as u32 + 1).collect();
+        ((arrays[0] + 2 * slot) as *mut u16).write_volatile(KIND);
+        ((arrays[1] + 4 * slot) as *mut u32).write_volatile(half[0].min(0x7FF) | half[1].min(0x7FF) << 11 | half[2].min(0x3FF) << 22);
+        for k in 0..3 {
+            ((arrays[2 + k] + 4 * slot) as *mut f32).write_volatile((g.low[k] + g.high[k]) / 2.0);
+        }
+        let reach = (half[0] as f32).hypot(half[1] as f32) + MARGIN;
+        ((arrays[5] + 4 * slot) as *mut f32).write_volatile(reach * reach);
+        put += 1;
+    }
+    let put = GROUND_PUT.fetch_add(put, Relaxed) + put;
+    let failed = GROUND_FAILED.fetch_add(failed, Relaxed) + failed;
+    if next == usize::MAX {
+        log(&here(), &format!("collision: {put} of {} file(s) of ours in the game's list, {failed} failed", all.len()));
+    }
+    GROUND_NEXT.store(next, Relaxed);
+}
+
 const BORDER: u32 = 0x5595_784F; // at +0x1C of the entry: what the border of the map sends after 61 s outside; any other death goes on
 const DEADLY: (usize, &[u8]) = (0x4BC_3070, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54]);
 static DEADLY_ON: AtomicUsize = AtomicUsize::new(0);
@@ -1159,6 +1257,7 @@ fn run() {
     let places = load_areas(&dir, base, &mut names);
     let _ = AREAS.set((base, places));
     log(&dir, &format!("{} road region(s) read", load_roads(base, &dir)));
+    log(&dir, &format!("{} collision file(s) named", load_ground(base, &dir)));
     let mut roads_in = 0;
     let mut areas = 0;
     if own_level {

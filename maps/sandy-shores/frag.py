@@ -11,6 +11,7 @@ V={**{i:'metal' for i in (55,56,57)},58:'can',59:'hollow',60:'hollow',61:'link',
  81:'stone',82:'stone',83:'rubber',84:'plastic',85:'cloth',**{i:'plastic' for i in (86,87,88,89,90,91,92)},93:'rubber',94:'rubber',95:'plastic',96:'wood',97:'cloth',98:'cloth',99:'wood',100:'cloth',101:'stone',102:'stone',103:'card',104:'card',105:'card',106:'foam',107:'foam',108:'foam',109:'cloth',**{i:'plastic' for i in (110,111,115)},112:'glass',113:'glass',114:'glass',**{i:'stone' for i in range(1,17)}}
 SURFACE=dict(metal=0x6E3A,can=0x7646,hollow=0x7646,link=0x774F,iron=0x3326,grille=0x7646,rail=0x1F06,wood=0x15B8,crate=0x1875,stone=0x9E0,plastic=0x437C,card=0x6423,rubber=0x25B9,cloth=0x5F53,foam=0x6D6F,glass=0x51D5,sign=0x505C,pole=0x295F,default=0x317B)
 WEIGHT=dict(metal=900,can=250,hollow=250,link=60,iron=300,grille=200,rail=400,wood=420,crate=150,stone=2000,plastic=120,card=60,rubber=300,cloth=120,foam=30,glass=900,default=300)  # kg per cubic metre of the shape, where GTA V gives no weight
+SKIN=dict(can=8,hollow=8,plastic=4,card=1,crate=7,iron=12,grille=8)  # hollow things: kg per square metre of their skin
 half=lambda x:struct.pack('<e',x)
 
 _at=None
@@ -150,14 +151,15 @@ class Mould:
         for o in range(0,len(d)-7,8):
             q=struct.unpack_from('<Q',d,o)[0]
             if q>>28==5 and (q&0xFFFFFFF)<n: struct.pack_into('<Q',d,o,q+base)
-        old=s.P(0x18);struct.pack_into('<Q',d,8,0);d[0x18:0x20]=s.s[old+0x18:old+0x20];s.s+=d;s.ptr(0x18,base);s.g=g
+        old=s.P(0x18);struct.pack_into('<Q',d,8,0);d[0x18:0x20]=s.s[old+0x18:old+0x20];s.s+=d;s.g=g   # a fragment's drawable has a longer header (0x110 bytes): from +B8 on it is the mould's
+        s.ptr(0x18,s.put(bytes(s.s[base:base+0xB8])+bytes(s.s[old+0xB8:old+0x110])))
         bones=s.H(s.P(old+0x18)+0x74)
         for L in range(4):
             if not s.Q(base+0x50+8*L): continue
             e=s.P(base+0x50+8*L)
             for mi in range(s.H(e+8)):
-                m=s.P(s.P(e)+8*mi);s.s[m+0x2C],s.s[m+0x2D]=bones,0x21
-                for gi in range(s.H(m+0x10)): struct.pack_into('<H',s.s,s.P(s.P(m+8)+8*gi)+0x2C,bones)
+                m=s.P(s.P(e)+8*mi);n=bones if bones>1 else 0;struct.pack_into('<I',s.s,m+0x14,n);s.s[m+0x30],s.s[m+0x31]=n,0x21 if n else 0x20
+                for gi in range(s.H(m+0x10)): struct.pack_into('<H',s.s,s.P(s.P(m+8)+8*gi)+0x2C,n)
         return base
     def bodies(s,groups,flags=None):
         """groups: list of lists of Shape, in the order of the mould's groups (bone positions already taken off for the collider)"""
@@ -193,7 +195,8 @@ def boxes(p,mats,most=5):
         lo=[min(o.extent()[0][k] for o in out) for k in range(3)];hi=[max(o.extent()[1][k] for o in out) for k in range(3)];big=max(out,key=lambda o:o.vol);out=[Shape(3,[(b-a)/2 for a,b in zip(lo,hi)],[(a+b)/2 for a,b in zip(lo,hi)],[1,0,0,0,1,0,0,0,1],big.mat,sum(o.mass for o in out))]
     if not out: lo,hi=mesh_box(mats);out=[Shape(3,[(b-a)/2 for a,b in zip(lo,hi)],[(a+b)/2 for a,b in zip(lo,hi)],[1,0,0,0,1,0,0,0,1],'default')]
     if any(o.mass<=0 for o in out):
-        for o in out: o.mass=max(.2,min(2000,o.vol*WEIGHT[o.mat]))
+        for o in out:
+            x,y,z=o.h;skin=8*(x*y+y*z+x*z);o.mass=max(.2,min(2000,skin*SKIN[o.mat] if o.mat in SKIN else o.vol*WEIGHT[o.mat]))
     return out
 
 def move_bone(m,i,at):

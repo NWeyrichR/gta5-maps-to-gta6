@@ -69,3 +69,14 @@ The manager is at `[image+0xA9E88C0]`; the grid is 60 columns x 80 rows of 512 m
 ### Regions the game already has
 
 14 of the 53 lie where Leonida's sea has (nearly empty) road files, and the game kept taking ours away again there. At the start it makes a list of the regions that have a file: count at `+0x13004C`, entries of 0x14 bytes at `+0x130050` with the region's number at `+4`, and the number of the file per region at `+0x12B548` (`0x3FFFFF` = none). Our numbers are taken out of that list and marked "no file", which is exactly how a region without a file looks. After that the game never touches them.
+
+## Traffic by the game itself
+
+Since 23 December 2026 the script no longer steers. With GTA V's road nodes in the network **and** GTA V's collision in the list ([Static collision](STATIC-COLLISION.md)) the game does everything alone: turns at corners, waits at junctions, goes round obstacles, up to at least 250 m away.
+
+- Drivers: `TASK::TASK_VEHICLE_DRIVE_WANDER "h,h,f32,i32,i32->"` (driver, car, m/s, style 786603, 0). `TASK::SET_DRIVE_TASK_CRUISE_SPEED "h,f32->"` when the road changes.
+- People on foot: `TASK::TASK_WANDER_STANDARD "h,f32,i32->"` (person, 40000.0, 0).
+- `PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS "h,b->"` must be **false**. With true, which the old script needed, nobody reacts to shots. With false they run away, drive off or shout, as in Leonida. `PED::IS_PED_FLEEING "h->b"` and `PED::IS_PED_RESPONDING_TO_THREAT "h->b"` tell when.
+- `VEHICLE::SET_DISABLE_SUPERDUMMY` and `ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG` are no longer needed.
+
+The script `vc2vi_npcs.luau` only decides how many there are, where they appear and disappear, and how fast a road is. It went from 962 to 690 lines.

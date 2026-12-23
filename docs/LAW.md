@@ -37,3 +37,15 @@ Tested: an explosion among the officers gives three stars, the minimap flashes, 
 - `script_areas.py` lists all script areas of the running game with their parts.
 - The number of a part's kind is what the function at `+0x20` of its table returns (`mov eax, kind`).
 - When the game closes without an error, write a log line *before* each risky step: the last line names the guilty one.
+
+## Patrol cars that arrive
+
+Cars were sent but stood frozen on the road 300 to 400 m away, others came at walking speed. Cause: no ground out there ([Static collision](STATIC-COLLISION.md), 450 m). Measured afterwards over 50 s: several pairs of officers end up 15 to 40 m from the player, on foot, shooting and shouting. Some cars wait farther off; they set off as soon as the player moves (100 m in 15 s).
+
+![A patrol car on its way](photos/patrol-car-arrives.jpg)
+
+How to measure it:
+
+- `ITEMSETS::CREATE_ITEMSET "b->i32"`, `LAW::_GET_LAW_PEDS_IN_SPHERE "v3,f32,i32->"`, `LAW::_GET_DISPATCHED_LAW_PEDS_FOR_PED "h,i32->"`, `ITEMSETS::GET_ITEMSET_SIZE "i32->i32"`. (`_GET_NUM_LAW_PURSUERS` always said 0, and `GET_CLOSEST_PED` and `GET_CLOSEST_VEHICLE` do not find them.)
+- The set itself: pool at `[image+0x98F84A0]`; an entry is `(id >> 8) * size`, object at +0x18, count at +0x2C, 16 bytes per item from [+0x20], the first 8 are the address of the person. Position: `[person+0x38]+0x90`.
+- `tests/law_set.luau` with `law_track.py` prints the way of every officer.

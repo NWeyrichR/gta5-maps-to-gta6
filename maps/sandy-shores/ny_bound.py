@@ -55,14 +55,15 @@ def common(o, at, kind, b):
     o.b[at + 16], o.b[at + 17] = kind, 1; o.put('f', at + 20, radius(b))
     o.v4(at + 32, b[1], MARGIN); o.v4(at + 48, b[0], D1); o.v4(at + 64, mid(b), 0); o.v4(at + 80, mid(b), 0); o.v4(at + 96, (1, 1, 1), 1)
 
-def child(o, at, verts, tris):
+def child(o, at, verts, tris, mats=None):
+    """mats: a material (u64) for every triangle; None = MATERIAL for all"""
     b = box(verts); b = ([x - MARGIN for x in b[0]], [x + MARGIN for x in b[1]]); step = [(b[1][k] - b[0][k]) / 65534 for k in range(3)]; c = mid(b); fr = (b, step, c)
     el = []
-    for t in tris:
-        tb = box([verts[i] for i in t]); el.append((t, tb, mid(tb)))
+    for k_, t in enumerate(tris):
+        tb = box([verts[i] for i in t]); el.append((t, tb, mid(tb), mats[k_] if mats else MATERIAL))
     nodes = []; el = partition(el, 0, nodes, 4); common(o, at, 5, b)
     f = o.alloc(16 * len(el)); edges = {}
-    for i, (t, _, _) in enumerate(el):
+    for i, (t, _, _, _) in enumerate(el):
         o.put('4x3H3H', f + 16 * i, *t, 0xFFFF, 0xFFFF, 0xFFFF)
         for j in range(3):
             p, q = t[j], t[(j + 1) % 3]; fld = f + 16 * i + 10 + 2 * j; other = edges.pop((q, p), None)
@@ -72,20 +73,21 @@ def child(o, at, verts, tris):
     v = o.alloc(6 * len(verts) + 16)
     for i, p in enumerate(verts): o.put('3h', v + 6 * i, *[max(-32767, min(32767, round((p[k] - c[k]) / step[k]))) for k in range(3)])
     o.ptr(at + 176, v); o.put('I', at + 132, len(verts)); o.put('III', at + 208, len(verts), len(tris), 0x10000)
-    m = o.alloc(32); o.put('Q', m, MATERIAL); o.ptr(at + 240, m); o.ptr(at + 280, o.alloc(len(tris))); o.b[at + 288] = 1
+    ms = list(dict.fromkeys(e[3] for e in el)); assert len(ms) < 256; m = o.alloc(max(32, 8 * len(ms))); o.put(f'{len(ms)}Q', m, *ms); o.ptr(at + 240, m)
+    x = o.alloc(len(tris)); num = {v: i for i, v in enumerate(ms)}; o.b[x:x + len(el)] = bytes(num[e[3]] for e in el); o.ptr(at + 280, x); o.b[at + 288] = len(ms)
     if FLAG41: o.b[at + 17] = 0x41  # every stock mesh child has it
     o.ptr(at + 304, tree(o, fr, nodes)); return b
 
-def write(parts):
+def write(parts, filters=None, mats=None):
     n = len(parts); assert 1 <= n <= 16, n
     o = Out(); root = o.alloc(176); o.ptr(8, o.alloc(48)); ch = o.alloc(336 * n); rf = o.alloc(8 * n); tr = o.alloc(64 * n); fl = o.alloc(16 * n)
     o.ptr(112, rf); o.ptr(120, tr); o.ptr(128, tr); o.ptr(136, fl); o.put('HHI', 152, n, n, 5); bs = []
     for i, (v, t) in enumerate(parts):
-        o.ptr(rf + 8 * i, ch + 336 * i); o.put('4I', fl + 16 * i, *FILTER)
+        o.ptr(rf + 8 * i, ch + 336 * i); o.put('4I', fl + 16 * i, *(filters[i] if filters else FILTER))
         for k in range(3): o.put('f', tr + 64 * i + 20 * k, 1.0)
         if not OLD_W: pass
         else: o.put('f', tr + 64 * i + 60, 1.0)
-        bs.append(child(o, ch + 336 * i, v, t))
+        bs.append(child(o, ch + 336 * i, v, t, mats[i] if mats else None))
     b = merge(bs); common(o, 0, 6, b)
     if n > 5:
         nodes = []; el = partition([(i, x, mid(x)) for i, x in enumerate(bs)], 0, nodes, 1)

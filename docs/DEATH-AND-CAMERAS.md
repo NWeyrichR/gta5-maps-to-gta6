@@ -17,3 +17,10 @@ With Leonida's scenario regions left out (see [LEVEL.md](LEVEL.md)), the normal 
 ## The camera that shows Leonida at the start
 
 It is not part of the loading. It is the establishing camera of the same respawn system: it hangs near `655 3455 125` and `980 3400 40` while the player waits at `915 3341`, from about tick 95 to tick 1132, with the game camera off. Nothing depends on it, so it can be hidden. Not done yet.
+
+## The view over Leonida while the game starts
+
+A black screen until there is ground under the player, with the game's own fade:
+
+- on: `CAMERA::_INITIATE_SCREEN_FADE_OUT "i32,i32,i32,i32,i32,b,i32,i32->"` with 0, 0, 0, 0, 0, false, 0, 0
+- off: `CAMERA::_REVOKE_SCREEN_FADE_OUT "i32,i32,i32->"` with 0, milliseconds, 0. Other values in the last place closed the game.

@@ -57,6 +57,8 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [GTA VI file formats](docs/FORMATS.md): RSC8, drawables, textures, collision, types
 - [How the game and VISE behave](docs/GAME-AND-VISE.md): limits, functions, crashes and addresses
 - [Starting the game without its own map](docs/LEVEL.md): what a level is made of, and how Leonida is left out
+- [Static collision](docs/STATIC-COLLISION.md): GTA V's own ground, surfaces and marks in the game's own list
+- [Ladders](docs/LADDERS.md): climbing with GTA VI's animation
 - [Water](docs/WATER.md): lakes and rivers of the game's own water at any height, without the sea
 - [Name plate](docs/NAME-PLATE.md): the name of the place above the minimap
 - [Police stations](docs/POLICE.md): patrol cars, officers and the scenes they play

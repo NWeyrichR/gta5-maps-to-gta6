@@ -60,6 +60,83 @@ static class P
                 Console.WriteLine($"{g.Key} {g.Count()} files {g.Sum(x => (long)x.FileSize) / 1048576.0:F1} MB");
             return 0;
         }
+        if (a[0] == "raw")
+        {   // cwx raw <gta> <path-ending> <out>: one file as it is; the last archive that has it wins
+            var e = all.Last(x => x.Path.ToLowerInvariant().Replace('/', '\\').EndsWith(a[2].ToLowerInvariant().Replace('/', '\\'))); File.WriteAllBytes(a[3], e.File.ExtractFile(e)); Console.WriteLine(e.Path); return 0;
+        }
+        if (a[0] == "bounds")
+        {
+            // cwx bounds <gta> <x0,y0,x1,y1> <out.bin>: GTA V's own static collision (.ybn, world space) in a box. Per triangle 48 bytes: 9 floats, u32 file number, u32 composite flags, u16 material flags (1 = stairs), u8 surface, u8 kind (0 mesh, 1 box, 2 capsule / cylinder). File names: <out.bin>.txt
+            var inv = System.Globalization.CultureInfo.InvariantCulture; var q = a[2].Split(',').Select(z => float.Parse(z, inv)).ToArray(); var last = new System.Collections.Generic.Dictionary<string, RpfFileEntry>();
+            foreach (var x in all.Where(x => x.NameLower.EndsWith(".ybn"))) last[x.NameLower] = x;
+            using var w = new BinaryWriter(new BufferedStream(File.Create(a[3]), 1 << 20)); var names = new System.Collections.Generic.List<string>(); long bad = 0; var bo = new BoundsOut { w = w, q = q };
+            foreach (var x in last.Values)
+            {
+                YbnFile y = null; try { y = RpfFile.GetFile<YbnFile>(x); } catch { } if (y?.Bounds == null) { bad++; continue; }
+                var rb = y.Bounds; if (rb.BoxMax.X < q[0] || rb.BoxMin.X > q[2] || rb.BoxMax.Y < q[1] || rb.BoxMin.Y > q[3]) continue;
+                bo.file = (uint)names.Count; long n0 = bo.n;
+                bo.Go(rb, SharpDX.Matrix.Identity, 0); names.Add($"{x.NameLower} {bo.n - n0} {x.Path}");
+            }
+            File.WriteAllLines(a[3] + ".txt", names); Console.WriteLine($"{names.Count} files, {bo.n} triangles, {bad} unreadable of {last.Count}"); return 0;
+        }
+        if (a[0] == "propbounds")
+        {
+            // cwx propbounds <gta> <@maps.txt> <x0,y0,x1,y1> <out.bin>: the collision that comes inside models (props, trees, fragments) and of interiors, at every place of the maps. Records as in "bounds"; file number = model
+            var inv = System.Globalization.CultureInfo.InvariantCulture; var q = a[3].Split(',').Select(z => float.Parse(z, inv)).ToArray(); using var w = new BinaryWriter(new BufferedStream(File.Create(a[4]), 1 << 20)); var bo = new BoundsOut { w = w, q = q };
+            var by = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.Dictionary<uint, RpfFileEntry>>(); foreach (var e in new[] { ".ydr", ".yft", ".ydd", ".ybn", ".ymap" }) by[e] = new System.Collections.Generic.Dictionary<uint, RpfFileEntry>();
+            foreach (var x in all) if (by.TryGetValue(Path.GetExtension(x.NameLower), out var d0)) d0[JenkHash.GenHash(Path.GetFileNameWithoutExtension(x.NameLower))] = x;
+            var arch = new System.Collections.Generic.Dictionary<uint, Archetype>(); foreach (var x in all.Where(x => x.NameLower.EndsWith(".ytyp"))) try { foreach (var ar in RpfFile.GetFile<YtypFile>(x)?.AllArchetypes ?? new Archetype[0]) arch[ar.Hash] = ar; } catch { }
+            var cache = new System.Collections.Generic.Dictionary<uint, Bounds[]>(); var names = new System.Collections.Generic.List<string>(); var num = new System.Collections.Generic.Dictionary<uint, uint>(); var count = new System.Collections.Generic.Dictionary<uint, int>(); int places = 0;
+            Bounds[] Of(uint h)
+            {
+                if (cache.TryGetValue(h, out var r)) return r; var o = new System.Collections.Generic.List<Bounds>(); arch.TryGetValue(h, out var ar);
+                try
+                {
+                    if (ar is MloArchetype) { foreach (var pre in new[] { "", "hi@" }) if (by[".ybn"].TryGetValue(JenkHash.GenHash(pre + ar.Name.ToLowerInvariant()), out var ye)) { var yb = RpfFile.GetFile<YbnFile>(ye); if (yb?.Bounds != null) o.Add(yb.Bounds); } }
+                    else if (by[".yft"].TryGetValue(h, out var fe)) { var b = RpfFile.GetFile<YftFile>(fe)?.Fragment?.PhysicsLODGroup?.PhysicsLOD1?.Bound; if (b != null) o.Add(b); }
+                    else if (by[".ydr"].TryGetValue(h, out var de)) { var b = RpfFile.GetFile<YdrFile>(de)?.Drawable?.Bound; if (b != null) o.Add(b); }
+                    else if (ar != null && ar.DrawableDict != 0 && by[".ydd"].TryGetValue(ar.DrawableDict, out var dd)) { Drawable dw = null; RpfFile.GetFile<YddFile>(dd)?.Dict?.TryGetValue(h, out dw); if (dw?.Bound != null) o.Add(dw.Bound); }
+                }
+                catch (Exception ex) { Console.WriteLine($"{ar?.Name}: {ex.Message}"); }
+                return cache[h] = o.ToArray();
+            }
+            void Put(CEntityDef d, SharpDX.Matrix up, int deep)
+            {
+                uint h = d.archetypeName; var qq = new SharpDX.Quaternion(d.rotation.X, d.rotation.Y, d.rotation.Z, d.rotation.W); if (deep == 0) { arch.TryGetValue(h, out var a0); if (!(a0 is MloArchetype)) qq.Invert(); } else qq.Invert();
+                var tm = SharpDX.Matrix.Scaling(d.scaleXY, d.scaleXY, d.scaleZ) * SharpDX.Matrix.RotationQuaternion(qq) * SharpDX.Matrix.Translation(d.position) * up; var bs = Of(h); arch.TryGetValue(h, out var ar);
+                if (bs.Length > 0) { if (!num.TryGetValue(h, out var no)) { num[h] = no = (uint)names.Count; names.Add(ar?.Name ?? h.ToString()); } bo.file = no; places++; count[h] = (count.TryGetValue(h, out var c1) ? c1 : 0) + 1; foreach (var b in bs) bo.Go(b, tm, 0); }
+                if (deep == 0 && ar is MloArchetype m1) foreach (var c in m1.entities ?? new MCEntityDef[0]) Put(c._Data, tm, 1);
+            }
+            foreach (var mn in File.ReadAllLines(a[2].Substring(1)).Select(z => z.Trim().ToLowerInvariant()).Where(z => z != "").Distinct())
+            {
+                if (!by[".ymap"].TryGetValue(JenkHash.GenHash(Path.GetFileNameWithoutExtension(mn)), out var me)) continue; YmapFile ym = null; try { ym = RpfFile.GetFile<YmapFile>(me); } catch { continue; }
+                foreach (var en in ym?.AllEntities ?? new YmapEntityDef[0]) { var d = en.CEntityDef; if (d.lodLevel != rage__eLodType.LODTYPES_DEPTH_HD && d.lodLevel != rage__eLodType.LODTYPES_DEPTH_ORPHANHD) continue; Put(d, SharpDX.Matrix.Identity, 0); }
+            }
+            File.WriteAllLines(a[4] + ".txt", names.Select(z => $"{z} {(count.TryGetValue(JenkHash.GenHash(z.ToLowerInvariant()), out var c2) ? c2 : 0)}")); Console.WriteLine($"{names.Count} models, {places} places, {bo.n} triangles"); return 0;
+        }
+        if (a[0] == "ladders")
+        {
+            // cwx ladders <gta> <@maps.txt> <out.txt>: every ladder extension (of an archetype or of one placement) in world space: model, bottom, top, normal, material, template, can get off at top / bottom
+            var inv = System.Globalization.CultureInfo.InvariantCulture; var arch = new System.Collections.Generic.Dictionary<uint, Archetype>(); var sb = new System.Text.StringBuilder();
+            foreach (var x in all.Where(x => x.NameLower.EndsWith(".ytyp"))) try { foreach (var ar in RpfFile.GetFile<YtypFile>(x)?.AllArchetypes ?? new Archetype[0]) arch[ar.Hash] = ar; } catch { }
+            var byN = new System.Collections.Generic.Dictionary<string, RpfFileEntry>(); foreach (var x in all.Where(x => x.NameLower.EndsWith(".ymap"))) byN[x.NameLower] = x;
+            foreach (var mn in File.ReadAllLines(a[2].Substring(1)).Select(z => z.Trim()).Where(z => z != "").Distinct())
+            {
+                if (!byN.TryGetValue(mn, out var me)) continue; YmapFile ym = null; try { ym = RpfFile.GetFile<YmapFile>(me); } catch { continue; }
+                foreach (var en in ym?.AllEntities ?? new YmapEntityDef[0])
+                {
+                    var q = en.CEntityDef.rotation; var rot = new SharpDX.Quaternion(q.X, q.Y, q.Z, q.W); rot.Invert(); var pos = en.CEntityDef.position; arch.TryGetValue(en.CEntityDef.archetypeName, out var ar);
+                    foreach (var w in (ar?.Extensions ?? new MetaWrapper[0]).Concat(en.Extensions ?? new MetaWrapper[0]))
+                        if (w is MCExtensionDefLadder l)
+                        {
+                            SharpDX.Vector3 W(SharpDX.Vector3 v) => SharpDX.Vector3.Transform(v, rot) + pos; var d = l._Data; var b = W(d.bottom); var t = W(d.top); // offsetPosition is the same as top, not something to add
+                            var n = SharpDX.Vector3.Transform(d.normal, rot);
+                            sb.AppendLine(string.Format(inv, "{0} {1:F3} {2:F3} {3:F3} {4:F3} {5:F3} {6:F3} {7:F4} {8:F4} {9:F4} {10} {11} {12} {13} {14}", en.CEntityDef.archetypeName, b.X, b.Y, b.Z, t.X, t.Y, t.Z, n.X, n.Y, n.Z, d.materialType, d.template, d.canGetOffAtTop, d.canGetOffAtBottom, mn));
+                        }
+                }
+            }
+            File.WriteAllText(a[3], sb.ToString()); Console.WriteLine("ladders " + sb.ToString().Count(c => c == '\n')); return 0;
+        }
         if (a[0] == "world2")
         {
             // cwx world2 <gta> <a.ymap,b.ymap,...> <outdir> <pathfilter> <hd|lod>: many maps at once; textures through each model's own dictionary and its parents; lights.txt.
@@ -476,5 +553,47 @@ static class P
             return 0;
         }
         return 1;
+    }
+}
+
+class BoundsOut
+{
+    public BinaryWriter w; public float[] q; public uint file; public long n;
+    void Single(Bounds b, SharpDX.Matrix tm, uint fl)
+    {   // a box, sphere, capsule, disc or cylinder on its own: as a box (sphere, capsule: slightly smaller)
+        var c = (b.BoxMin + b.BoxMax) / 2; var h = (b.BoxMax - b.BoxMin) / 2; if (b is BoundSphere || b is BoundCapsule) { h.X *= .85f; if (b is BoundSphere) h.Y *= .85f; h.Z *= .85f; }
+        var p = new SharpDX.Vector3[8]; for (int i = 0; i < 8; i++) p[i] = SharpDX.Vector3.TransformCoordinate(c + new SharpDX.Vector3((i & 1) != 0 ? h.X : -h.X, (i & 2) != 0 ? h.Y : -h.Y, (i & 4) != 0 ? h.Z : -h.Z), tm);
+        foreach (var f in new[] { new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 } })
+            foreach (var t in new[] { new[] { f[0], f[1], f[2] }, new[] { f[0], f[2], f[3] } }) Out(p[t[0]], p[t[1]], p[t[2]], fl, 0, b.MaterialIndex, 1);
+    }
+    void Out(SharpDX.Vector3 p, SharpDX.Vector3 r, SharpDX.Vector3 s, uint fl, ushort mf, byte mat, byte kind)
+    {
+        if (Math.Max(p.X, Math.Max(r.X, s.X)) < q[0] || Math.Min(p.X, Math.Min(r.X, s.X)) > q[2] || Math.Max(p.Y, Math.Max(r.Y, s.Y)) < q[1] || Math.Min(p.Y, Math.Min(r.Y, s.Y)) > q[3]) return;
+        foreach (var v in new[] { p, r, s }) { w.Write(v.X); w.Write(v.Y); w.Write(v.Z); } w.Write(file); w.Write(fl); w.Write(mf); w.Write(mat); w.Write(kind); n++;
+    }
+    public void Go(Bounds b, SharpDX.Matrix tm, uint fl)
+    {
+        if (b is BoundComposite c) { foreach (var k in c.Children?.data_items ?? new Bounds[0]) if (k != null) Go(k, k.Transform * tm, (uint)k.CompositeFlags1.Flags1); return; }
+        if (!(b is BoundGeometry g)) { Single(b, tm, fl); return; } if (g.Polygons == null) return;
+        SharpDX.Vector3 V(int i) => SharpDX.Vector3.TransformCoordinate(g.GetVertexPos(i), tm);
+        for (int i = 0; i < g.Polygons.Length; i++)
+        {
+            var mt = g.GetMaterial(i);
+            void T(SharpDX.Vector3 p, SharpDX.Vector3 r, SharpDX.Vector3 s, byte kind) => Out(p, r, s, fl, (ushort)mt.Flags, (byte)mt.Type.Index, kind);
+            void Prism(SharpDX.Vector3 p, SharpDX.Vector3 r, float rad, int m) { var ax = r - p; if (ax.LengthSquared() < 1e-8f) return; ax.Normalize(); var u = SharpDX.Vector3.Normalize(SharpDX.Vector3.Cross(ax, Math.Abs(ax.Z) < .9f ? SharpDX.Vector3.UnitZ : SharpDX.Vector3.UnitX)); var o = SharpDX.Vector3.Cross(ax, u); SharpDX.Vector3 C(int k) => (u * (float)Math.Cos(k * 2 * Math.PI / m) + o * (float)Math.Sin(k * 2 * Math.PI / m)) * rad;
+                for (int k = 0; k < m; k++) { T(p + C(k), p + C(k + 1), r + C(k + 1), 2); T(p + C(k), r + C(k + 1), r + C(k), 2); T(p, p + C(k + 1), p + C(k), 2); T(r, r + C(k), r + C(k + 1), 2); } }
+            switch (g.Polygons[i])
+            {
+                case BoundPolygonTriangle t: T(V(t.vertIndex1), V(t.vertIndex2), V(t.vertIndex3), 0); break;
+                case BoundPolygonBox t:
+                    var c0 = V(t.boxIndex1); var c1 = V(t.boxIndex2); var c2 = V(t.boxIndex3); var c3 = V(t.boxIndex4); var mid = (c0 + c1 + c2 + c3) / 4; // four alternate corners
+                    var o0 = 2 * mid - c0; var o1 = 2 * mid - c1; var o2 = 2 * mid - c2; var o3 = 2 * mid - c3;
+                    foreach (var f in new[] { new[] { c0, o3, c1, o2 }, new[] { c0, o1, c2, o3 }, new[] { c0, o2, c3, o1 }, new[] { c1, o3, c2, o0 }, new[] { c1, o0, c3, o2 }, new[] { c2, o1, c3, o0 } })
+                    { var nn = SharpDX.Vector3.Cross(f[1] - f[0], f[2] - f[0]); if (SharpDX.Vector3.Dot(nn, f[0] - mid) > 0) { T(f[0], f[1], f[2], 1); T(f[0], f[2], f[3], 1); } else { T(f[0], f[2], f[1], 1); T(f[0], f[3], f[2], 1); } }
+                    break;
+                case BoundPolygonCapsule t: Prism(V(t.capsuleIndex1), V(t.capsuleIndex2), t.capsuleRadius, 6); break;
+                case BoundPolygonCylinder t: Prism(V(t.cylinderIndex1), V(t.cylinderIndex2), t.cylinderRadius, 8); break;
+            }
+        }
     }
 }

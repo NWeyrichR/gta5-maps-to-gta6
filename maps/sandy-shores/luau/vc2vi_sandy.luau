@@ -21,91 +21,28 @@ local function me_and_car()
 end
 local function put(e, x, y, z) call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e, x, y, z, false, false, false, 0.0) end
 local function in_area(x, y) return x > 1300 and x < 5600 and y > 3200 and y < 8000 end
--- SOLID GROUND. The game gives the scenery of a map file no physics (its own ground comes from separate collision files), but an object
--- made by a script has it. So close to the player every piece is there twice: the map file's is seen, ours is hidden and carries.
--- Both share one model in memory. Full tiles close by, simple tiles further out for whoever drives fast.
-local WANT, DROP = { 120.0, 450.0, 450.0 }, { 220.0, 600.0, 600.0 } -- metres from the edge of the piece: full, simple, surroundings
-local BIRTH = 200.0 -- objects are born loose and fall: far below, then they are pinned in place
-local pieces, busy = {}, {}
-for _, r in ipairs(require("vc2vi_solid")) do table.insert(pieces, { name = r[1], x = r[2], y = r[3], z = r[4], half = r[5], kind = r[6], hash = vise.mm3_64(r[1]) }) end
-local function away(p, x, y) return math.sqrt(math.max(math.abs(p.x - x) - p.half, 0) ^ 2 + math.max(math.abs(p.y - y) - p.half, 0) ^ 2) end
-local go = 0
-local function solid(x, y) -- does the ground under this point carry? The best version of it has to be pinned for a moment first.
-    local best, up = 9, false
-    for _, p in ipairs(pieces) do
-        if away(p, x, y) == 0 and p.kind <= best then
-            local ok = p.h ~= nil and go - p.since > 30
-            up = ok or (p.kind == best and up)
-            best = p.kind
-        end
-    end
-    return up
+-- SOLID GROUND. GTA V's own collision is in the game's list of static collision (plugin vc2vi_map, vc2vi_static.txt), so the game loads and
+-- drops it by itself, for the player, people and cars alike. Here we only ask whether it is there yet.
+local function solid()
+    local e = me_and_car()
+    local _, there = call("ENTITY::HAS_COLLISION_LOADED_AROUND_ENTITY", "h->b", select(2, me_and_car()) or e)
+    return there == true
 end
-local function let_go(p)
-    if p.h then call("OBJECT::DELETE_OBJECT", "buf->", buffer.fromstring(p.h)) end
-    call("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", "u64->", p.hash)
-    p.h, p.state = nil, nil
-end
-local function pin(p)
-    local ok, got = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", p.x, p.y, p.z - BIRTH, 900.0, p.hash, 0, false)
-    if not ok or type(got) ~= "string" then return false end
-    local _, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", got)
-    if there ~= true then return false end
-    call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", got, false)
-    call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", got, true)
-    call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", got, p.x, p.y, p.z, false, false, false, 0.0)
-    call("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", got, 0.0, 0.0, 0.0, 2, true)
-    p.h, p.state, p.since = got, "up", go
-    return true
-end
-local vx, vy, px, py = 0, 0, nil, nil
-vise.on_tick(function()
-    if not here then return end
-    go += 1
-    for i = #busy, 1, -1 do
-        local p = busy[i]
-        p.wait += 1
-        if p.state == "load" then
-            local _, ok = call("STREAMING::HAS_MODEL_LOADED", "u64->b", p.hash)
-            if ok == true then
-                call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", p.hash, p.x, p.y, p.z - BIRTH, false)
-                p.state, p.wait = "made", 0
-            elseif p.wait % 60 == 0 then call("STREAMING::REQUEST_MODEL", "u64->", p.hash) end
-        elseif pin(p) then table.remove(busy, i)
-        elseif p.wait > 300 then
-            log("%s: solid piece not found, again", p.name)
-            let_go(p)
-            table.remove(busy, i)
-        end
-    end
-    if go % 6 ~= 0 then return end
-    local _, me = call("PLAYER::PLAYER_PED_ID", "->h")
-    local _, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    if not x then return end
-    if px and (x - px) ^ 2 + (y - py) ^ 2 < 400 then vx += ((x - px) * 10 - vx) * 0.3 vy += ((y - py) * 10 - vy) * 0.3 else vx, vy = 0, 0 end
-    px, py = x, y
-    local best, rank = nil, math.huge
-    for _, p in ipairs(pieces) do
-        local d = math.min(away(p, x, y), away(p, x + vx * 2, y + vy * 2), away(p, x + vx * 5, y + vy * 5))
-        if p.state == "up" and d > DROP[p.kind] then let_go(p)
-        elseif not p.state and d < WANT[p.kind] then
-            local r = d + (p.kind == 1 and 60 or 0) -- the light simple tile first
-            if r < rank then best, rank = p, r end
-        end
-    end
-    if best and #busy < 6 then
-        best.state, best.wait = "load", 0
-        call("STREAMING::REQUEST_MODEL", "u64->", best.hash)
-        table.insert(busy, best)
-    end
-end)
-vise.on_unload(function() for _, p in ipairs(pieces) do if p.h then let_go(p) end end end)
 
 -- F5 holds morning, dusk or night, then lets the game's own clock run again
 local HOURS, hour_i = { 8, 18, 22 }, 0
 
+-- The game shows Leonida from a camera in the air until its start is through (the establishing shot of a respawn). Black until there is ground instead.
+local dark = false
+local function light() if dark then dark = false call("CAMERA::_REVOKE_SCREEN_FADE_OUT", "i32,i32,i32->", 0, 800, 0) end end
+vise.on_unload(light)
+
 vise.on_tick(function()
     tick += 1
+    if tick == 1 and TELEPORT_AT_START then
+        local _, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me_and_car(), true)
+        if not (x and in_area(x, y) and y > 3400) then dark = true call("CAMERA::_INITIATE_SCREEN_FADE_OUT", "i32,i32,i32,i32,i32,b,i32,i32->", 0, 0, 0, 0, 0, false, 0, 0) end
+    elseif tick > 4000 then light() end
     if not here then
         if tick < 300 or tick % 30 ~= 0 then return end
         local _, v = call("STREAMING::IS_MODEL_VALID", "u64->b", vise.mm3_64(SAMPLE))
@@ -137,6 +74,7 @@ vise.on_tick(function()
             if ready then
                 log("ground at %.0f %.0f: %s after %d ticks", x, y, tostring(solid(x, y)), tick - held.since)
                 held = nil
+                light()
             end
             return
         end

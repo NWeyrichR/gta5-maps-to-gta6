@@ -29,7 +29,9 @@ The fourth number of every matrix row is `4*y - 3*z` of that row. It is only a l
 
 ## Bones
 
-Vertex slot 6 holds the four weights and slot 8 the four bone numbers. A model that hangs on several bones has the number of bones at model `+0x2C` and geometry `+0x2C`, and `0x21` at model `+0x2D`. A bone's tag at `+0x4A` is GTA V's own hash: `elf(NAME) % 0xFE8F + 0x170`; its long hash at `+0x1C` is `joaat(name)`.
+Vertex slot 6 holds the four weights and slot 8 the four bone numbers. A model that hangs on several bones has the number of bones at model `+0x30` (byte), `+0x14` (u32) and geometry `+0x2C`, and at model `+0x31` `0x21` with skin, `0x20` without. All of them are 0 when there is a single bone.
+
+The drawable's header inside a fragment is **0x110 bytes**, longer than that of a drawable on its own. The part from `+0xB8` on (`+0xB8` = 3, `+0xC8` = 1, a pointer at `+0xE8`) must be there, or the game faults while it turns file pointers into addresses (image+`0x4DA6315`). A bone's tag at `+0x4A` is GTA V's own hash: `elf(NAME) % 0xFE8F + 0x170`; its long hash at `+0x1C` is `joaat(name)`.
 
 ## How a road sign bends
 
@@ -53,3 +55,7 @@ In the map types (`.ztyp`) a fragment has asset type **1** at `+0x84` (a drawabl
 ## GTA V's side
 
 `cwx world2` with `CWX_PROPS=<regex>` writes each model once in its own space, plus `props.txt` with every place it stands. Lines `k` are bones, `j` groups, `c` parts with their mass, `h` shapes. In the ported area: 1,917 models at 171,887 places; 803 are fragments in GTA V already, 1,032 have only a shape, 88 have none.
+
+## In the game
+
+The first of GTA V's props made this way (barrel, round bin, road signs) load and stand in the game; pushing, bending and breaking still have to be tested. `one_prop.sh name x` loads a single one into the running game. From a hard disk a first load can take more than 5 s: wait long enough before calling it a failure.
