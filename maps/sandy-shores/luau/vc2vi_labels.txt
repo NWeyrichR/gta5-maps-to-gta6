@@ -1,0 +1,7 @@
+# Names on the pause map: style x y z name. far = seen from far away (capitals), town, area = quarter, spot = one place, close zoom.
+# Shops, police and so on are icons, not words: ICONS in scripts/vc2vi_places.luau.
+far 4250 3700 3 Sandy Shores
+far 2950 4300 0 Alamo Sea
+town 4100 4980 12 Grapeseed
+far 2250 6500 31 Paleto Bay
+far 2901 5754 781 Mount Chiliad

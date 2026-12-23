@@ -42,3 +42,28 @@ How it works (build 1.0.2.1):
 - The game reads the list again every frame and makes **one label per text key**. A repeated key does not show.
 - Texts: image+0xAB4449C (count), +0xAB444A0 (ids), +0xAB44480 (groups), +0xAB44380 (files). Each table has groups of 0x110 bytes: 16 control bytes and 16 times key + pointer to {vtable, text}. The plugin uses free slots.
 - `tools/memfind.py` searches the game's memory for text and numbers; `tools/sig.py` searches and disassembles code.
+
+## Icons instead of words
+
+Only the names of regions stay as words. Shops, police, doctors and so on are the game's own icons (`ICONS` in `vc2vi_places.luau`).
+
+![Icons on the pause map](photos/sandy-map-icons.jpg)
+
+- `MAP::BLIP_ADD_FOR_COORDS "u32,v3->i32"` takes a blip style and a place. `tools/blip_names.py` finds the names of many styles by trying likely words (`blip_style_store_gun`, `blip_style_cop`, `blip_style_hotel`).
+- **A stock style returns a valid id but draws nothing** on our map: 16 of 16 stayed invisible. Of 12 stock styles used as the parent of a style of our own, only the safehouse (`0xFA79D23F`) drew.
+- What works: `GameUI.map.style(name, { parent = 0xFA79D23F, sprite = ..., sprite_color = ..., frame_color = ... })`, then `GameUI.blip` with that style.
+- The game holds roughly 60 styles of our own; after that it answers `out_of_memory`. They are not given back when a script is removed, only when the game closes. Use one style per kind of place, not per icon.
+- Some sprites have no frame (motorcycle, bed, bus, cutlery): they draw as a bare white picture.
+
+| Sprite | Picture | Sprite | Picture |
+|---|---|---|---|
+| `66DB6F9D` | pistol | `93B89D7C` | scissors |
+| `D78F60F5` | bottle | `46D5D7EC` | pill |
+| `849B1D6F` | burger | `D244B25D` | star badge |
+| `48B01986` | shopping basket | `81D65F88` | car and gear |
+| `881D1193` | cutlery | `9386A142` | house |
+| `944EC65D` | beer | `2ACF9578` | caravan |
+| `C55BD936` | train | `D64E1F39` | ice cream |
+| `9AF6BE37` | ring | `B70DBA22` | bed (no frame) |
+
+Not found: aeroplane, fire engine.

@@ -22,7 +22,7 @@ import atlas  # noqa: E402
 
 DONOR = Path(__file__).parent.parent / "extract/zvend/prop_am_vending_soda_01a@001098604000.res"
 DONOR_SHADER = 0x9430
-P_DIFFUSE, P_COLOUR, P_NORMAL = 0xC8E8C282, 0x0DF47048, 0x1E77BF4C
+P_DIFFUSE, P_COLOUR, P_NORMAL, P_SPEC = 0xC8E8C282, 0x0DF47048, 0x1E77BF4C, 0xC6F46E79
 SKIP = ("water", "cable", "decal_normal_only", "decal_glue", "decal_spec_only")  # no picture of their own
 CUTOUT = ("trees", "decal", "alpha", "cutout", "grass", "fence")  # drawn with the alpha test (bucket 3)
 DECAL_LIFT = float(os.environ.get("DECAL_LIFT", 0.008))  # metres along the normal, so decals do not flicker against the ground
@@ -433,6 +433,10 @@ def main():
     if not mats:
         print("empty tile")
         return 1
+    ground = None
+    if os.environ.get("BAKE") == "1":  # far tiles: the ground layers mixed in one picture (bake.py)
+        import bake
+        ground = bake.bake(mats, lambda n, limit: load_texture(exp / "tex", n, limit), "zbake", atlas.VIRT)
     mats = fade_levels(terrain_layers(mats, exp))
     fm = lambda n: int(next(iter([_info[exp / "tex"][n.partition("~")[0]]] if n.partition("~")[0] in _info[exp / "tex"] else [[0] * 5]))[4])
     load_texture(exp / "tex", "", 1)  # reads the list
@@ -459,9 +463,12 @@ def main():
                     vs.extend([list(vs[i]) for i in t])
                     for v in vs[-3:]:
                         v[k] = (v[k] - lo) * 3.3 / (hi - lo)
-    before = len(mats)
+    before, baked = len(mats), atlas.VIRT.get("zbake")
     if os.environ.get("ATLAS", "1") == "1":
         mats = atlas.pack(mats, lambda n, limit: load_texture(exp / "tex", n, limit))
+    if ground:
+        atlas.VIRT[ground[0]] = baked  # pack() empties the list
+        mats[ground[0], "-", 0] = ground[1:]
     print(f"materials {before} -> {len(mats)}")
     order = sorted(mats)
     for i in range(0, len(order), CHUNK_MATS):  # name.zdr, name_b.zdr, name_c.zdr ...
@@ -622,6 +629,9 @@ def build(mats, tpl, exp, out, label):
         uses[exp / "tex" / f"{dif}.bin"] += [(si, P_DIFFUSE), (si, P_COLOUR)]
         nb = exp / "tex" / f"{nrm}.bin"
         uses[nb if nrm != "-" and nb.exists() else flat] += [(si, P_NORMAL)]
+    spec = os.environ.get("SPEC_TEX", "")   # shine: a texture of one colour in extract/gtav/spec; without one the slot stays empty and the ground gleams
+    if spec:
+        uses[Path(__file__).parent.parent / f"extract/gtav/spec/vc2vi_spec_{spec}.bin"] += [(si, P_SPEC) for si in range(len(mat_list))]
     embed_shared(s, g, uses)
 
     s.extend(bytes((-len(s)) % 16))

@@ -60,6 +60,17 @@ The first version was 1.5 million triangles for one 800 m block and brought the 
 
 `DISTANT=1` switches all of this on in `ny_build.py` and `atlas.py`. Measured from 60 m above the lake: 33 FPS before, 57 after.
 
+### One baked picture for the ground
+
+One layer per triangle left hard-edged triangles all over Mount Chiliad. `bake.py` (`BAKE=1`, `maps/sandy-shores/build_bake.sh`) now mixes GTA V's four layers and their mask into one picture per far piece, seen from above:
+
+- 1024 pixels for 200 m in the hills (0.2 m a texel), 512 on flat land, 1024 for the 800 m blocks.
+- Each layer is read at the size that matches the picture, so nothing flickers. Pixels no triangle covers are filled from the next smaller level.
+- All ground materials of a piece become one. 392 pieces: 476 MB before, 398 MB after, about seven minutes to build.
+- The dithered steps used close by do not work far away: once their mips are small, a step is either all there or gone, for the whole triangle.
+
+The soft gleam of the hills at a low sun is not the shine texture: an all-black one looks the same as none, and white, green and blue only add gleam.
+
 ## Memory
 
 An 8 GB card is the limit. `mem_size.py` prints what the pieces take once unpacked. All full tiles together are 8.4 GB, and the game closed twice without a message: with full tiles kept up to 800 m away, and again with 540 m (last reading: 7.1 GB of graphics memory).
@@ -106,5 +117,4 @@ Loading from the hard disk takes about 4 to 5 minutes from starting the game to 
 ## Known issues
 
 - Doors of the shops are left out, since nothing here can swing.
-- Far terrain has one layer per triangle, so its colours change in steps when seen closely from the air.
 - From high up Leonida's towers can still be seen on the horizon.
