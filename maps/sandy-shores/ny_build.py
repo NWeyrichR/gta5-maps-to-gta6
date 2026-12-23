@@ -25,7 +25,7 @@ DONOR_SHADER = 0x9430
 P_DIFFUSE, P_COLOUR, P_NORMAL = 0xC8E8C282, 0x0DF47048, 0x1E77BF4C
 SKIP = ("water", "cable", "decal_normal_only", "decal_glue", "decal_spec_only")  # no picture of their own
 CUTOUT = ("trees", "decal", "alpha", "cutout", "grass", "fence")  # drawn with the alpha test (bucket 3)
-DECAL_LIFT = 0.015  # metres along the normal, so decals do not flicker against the ground
+DECAL_LIFT = float(os.environ.get("DECAL_LIFT", 0.008))  # metres along the normal, so decals do not flicker against the ground
 CHUNK_MATS = 32  # materials per drawable: the 119-part centre tile drew only some of its parts
 MAX_PART_VERTS = 60000
 MAX_EDGE, CELL, MAX_HALF = float(os.environ.get("MAX_EDGE", 10)), 8.0, float(os.environ.get("MAX_HALF", 9))  # metres: triangle edge, sorting cell, half meshlet diagonal
@@ -33,6 +33,7 @@ MAX_GEOS = 127
 BLEND_EDGE = 1.6  # metres: smallest triangle edge made by the ground blend
 MASK_SOFT, MASK_POINTS = 0.008, [(x / 2, y / 2) for x in (-2, -1, 0, 1, 2) for y in (-2, -1, 0, 1, 2)]  # the mask is read over 1.6 m, so patches end softly
 ICE, BED, BED_DEPTH, ICE_CLEAR = ("plg_dc_frozenriver_01", "plg_dc_ground_022"), "vc2vi_riverbed", 0.7, 0.3
+DECAL_PASSES = int(os.environ.get("DECAL_PASSES", "F700"), 16)  # draw mask of a decal: every pass but the shadows (0x0800), else a patch of sand shades the road it lies on
 FADE = 5  # steps of the vertex-alpha fade of decals; each step is a dithered copy of the texture
 DITHER = os.environ.get("DITHER") == "1"  # interiors: soft shadows and dirt dithered at full strength too
 MAX_TEX = int(os.environ.get("MAX_TEX", 512))  # largest texture side kept (memory: 34 MB tiles crashed the game)
@@ -111,6 +112,8 @@ def read_tile(path, x0, y0, size, zbase=0.0):
             mat = None if (dif == "-" or any(k in shader for k in SKIP) or PAINTED.search(dif) or DISTANT and "decal" in shader) else (
                 dif, nrm, int(p[4] in "23" or p[4] == "1" and dif.endswith("_a")) if len(p) > 4  # GTA V's own draw bucket
                 else int(any(k in shader for k in CUTOUT) or "tree_bb" in dif))
+            if mat and mat[2] and "decal" in shader:
+                mat = (mat[0], mat[1], 2)  # its own material, so that it can stay out of the shadow pass
             lift = DECAL_LIFT if "decal" in shader else 0.0
             fade = "decal" in shader and len(p) > 4 and p[4] == "2"
         elif p[0] == "l" and mat is not None and not mat[2]:  # terrain layers: slot=texture ...
@@ -423,6 +426,9 @@ def main():
     size = float(sys.argv[sys.argv.index("--size") + 1]) if "--size" in sys.argv else 200.0
     zbase = float(sys.argv[sys.argv.index("--zbase") + 1]) if "--zbase" in sys.argv else 0.0
     mesh = Path(sys.argv[sys.argv.index("--mesh") + 1]) if "--mesh" in sys.argv else exp / "mesh.txt"
+    if size == 200:  # tiles in the mountains have their origin up there: the full ones and the simple ones, whose place decides for both
+        import area
+        zbase += area.bases().get((tx, ty), 0.0)
     mats, (cx, cy) = read_tile(mesh, tx * size, ty * size, size, zbase)
     if not mats:
         print("empty tile")
@@ -498,6 +504,17 @@ def build(mats, tpl, exp, out, label):
                                    bytes(s[ibd0:ibd0 + 0x60]), bytes(s[tab0:tab0 + 0x140]))
 
     # materials -> shaders; parts -> geometries
+    if os.environ.get("DECAL_TEST"):  # test: strips of 3 m along y, each with another bit of the draw mask off
+        split = {}
+        for key, (verts, tris) in mats.items():
+            if key[2] != 2:
+                split[key] = (verts, tris)
+                continue
+            for t in tris:
+                k = [int(b) for b in os.environ["DECAL_TEST"].split(",")]
+                k = k[int((sum(verts[i][1] for i in t) / 3 + 100) // 3) % len(k)]
+                split.setdefault((key[0], key[1], 10 + k), (verts, []))[1].append(t)
+        mats = split
     mat_list = sorted(mats)
     if os.environ.get("ONLY_MAT"):  # test: one material alone
         mat_list = [mat_list[int(os.environ["ONLY_MAT"])]]
@@ -593,7 +610,8 @@ def build(mats, tpl, exp, out, label):
     for r_, key in zip(recs, mat_list):
         b = 3 if key[2] else 0
         s[r_ + 0x39] = b
-        struct.pack_into("<H", s, r_ + 0x3C, 0xFF00 | 1 << b)
+        passes = 0xFF00 if key[2] < 2 else DECAL_PASSES if key[2] == 2 else 0xFF00 & ~(0x100 << key[2] - 10)
+        struct.pack_into("<H", s, r_ + 0x3C, passes | 1 << b)
         mask |= 1 << b
     struct.pack_into("<4I", s, 0x80, mask, mask, mask, mask)
 

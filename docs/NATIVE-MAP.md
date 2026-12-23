@@ -62,18 +62,26 @@ So close to the player every piece is there twice: the map file's is seen, and a
 - Our script tells the plugin about a death through `SET_ENTITY_HEALTH` with an impossible value. The plugin leads that native through itself with a five-byte jump and compares the first instructions with this build before it writes anything.
 - `LAW::_SET_CAN_LAW_ARREST_PED "h,b->"` with `false` is set on the map. It has not been tested with the police.
 
-## 7. Open: the border that kills
+## 7. The border that kills
 
-Beyond Leonida's border the game kills the player after 61 seconds, for example at 4900 6600 or 4400 6600. What was ruled out:
+Beyond Leonida's border the game kills the player after 61 seconds, for example at 4900 6600. It is not damage and no native does it. How it was found, as the method works for any "who kills this?":
 
-| Idea | Result |
+1. `IS_PED_DEAD` reads one byte per entity: the table is at `*(image + 0x7C331D8)`, the index is the entity id `& 0x1FFFF`, and 5 or 6 means dead.
+2. `tools/xref_state.py 7c331d8` lists all code that refers to the table. Besides setting it up and clearing it, only the small function at 0xB4AF30 writes it.
+3. A hook there wrote down the return addresses on the stack when a 5 or 6 came in. Under the player's death stood the function at 0x4BC3070.
+4. That function goes through a list of effects on an entity. An effect whose definition has bit 2 at +0xC0 empties the health and sets the state to 6 at once.
+
+| Where | What |
 |---|---|
-| Going back inside for one frame every 40 s | dead after 61 s |
-| Keeping the time stamps that change at the border fresh (17 candidates found with `tools/memscan`) | dead after 61 to 64 s |
-| Dropping deadly calls of `SET_ENTITY_HEALTH`, `_FORCE_PED_DEATH`, `APPLY_DAMAGE_TO_PED`, `EXPLODE_PED_HEAD` | none of them is called |
-| Watching the damage routine at 0x2B831E0 | not called either |
+| list + 0x1C | u32, number of entries |
+| list + 0x20 + 0x78 k | entry k |
+| entry + 0x1C | u32, kind; the border sends 0x5595784F |
+| entry + 0x38 | pointer to the definition, valid with bit 0 at entry + 0x70 |
+| definition + 0xC0 | flags, bit 2 = kills |
 
-One run with the time stamps seemed to survive. The player had just come back to life somewhere else, so check the position in such a test. Next idea: a hardware breakpoint on the health component.
+The plugin leads 0x4BC3070 through itself and drops only a deadly entry of the kind 0x5595784F. The player then stood at 4900 6600 for 90 s and lived; without it 61 to 63 s. All other deaths take their normal way.
+
+What did not work before: going back inside for a frame, keeping the time stamps that change at the border fresh, dropping deadly calls of `SET_ENTITY_HEALTH`, `_FORCE_PED_DEATH`, `APPLY_DAMAGE_TO_PED` and `EXPLODE_PED_HEAD`, watching the damage routine at 0x2B831E0. In such a test check the position too: a player who came back to life elsewhere also looks alive.
 
 ## 8. The way north
 
@@ -93,4 +101,26 @@ GTA V's Alamo Sea lies at height 30 and its ocean at 0, but GTA VI has one sea l
 | Paleto Bay at night | street lamps, signs and masts lit |
 | Traffic and walkers | also in Paleto Bay |
 | Challenges | four started and photographed with vehicle, clock and target; none was driven to the end, Grapeseed Run was not started |
-| Not tested | the drive from Sandy Shores to Paleto Bay, the pause map up north, a change to North Yankton, arrest |
+| Road from Sandy Shores to Paleto Bay, 5.8 km at 50 m/s in two halves | never below the ground; at most 2.2 m under the height of the road ahead |
+| Not tested | the pause map up north, a change to North Yankton, arrest |
+
+## 11. Full detail in the mountains
+
+The game measures the distance to a piece in three dimensions, up to the piece's **origin**. All tiles had their origin at z 73, so on top of Mount Chiliad (z 677) every tile was 600 m away and only the simple version was drawn.
+
+- Tiles in the mountains have their origin near their own ground (`area.py`, `bases()`).
+- The full tile, its small things **and the simple tile** need the same origin. With only the full one moved, the simple one still decided.
+- `lodshow.py x y` lists which version is drawn near a place (alpha 255 or 0).
+
+## 12. Decals flush with the ground
+
+Patches of sand and cracks looked as if they floated. Their height was not the reason (15, 8 and 4 mm looked alike): they cast a shadow on the road they lie on. The upper byte of the draw mask (+0x3C of a shader record) says in which passes a material is drawn. We cleared one bit at a time in strips of 3 m on one road:
+
+| Bit cleared | Seen |
+|---|---|
+| 0x0100 | the patch is gone, its shadow stays: the main pass |
+| **0x0800** | **the patch stays, its shadow is gone** |
+| 0x0200, 0x0400, 0x1000, 0x8000 | shadow still there |
+| 0x2000, 0x4000 | not clear in our pictures |
+
+Decals now use `0xF700`. `DECAL_TEST=3,5,6,7` in `ny_build.py` makes the strips again.

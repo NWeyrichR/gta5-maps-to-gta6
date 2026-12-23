@@ -3,15 +3,16 @@
 -- They start far away on the road, or nearer where the camera does not look. The game does not delete these cars, so a car that
 -- is stuck or far away waits, hidden and with its driver, in the depot and is used again somewhere else. A car the player takes
 -- (or whose driver is out or dead) is let go at once. F12 turns it on and off.
--- one entry per road: { points every 4 m: x, y, z }, { ground every 4 m: left edge, left lane, right lane, right edge }
--- (looking the way the points go). Written as differences from the row before, x and y in decimetres, heights in centimetres.
+-- one entry per road, a row every 4 m: { points: x, y, z }, { ground at six places across }, { where these places are, flags }.
+-- The places, metres to the right of the line, looking the way the points go: right lane, left lane, the same two for the other direction,
+-- right edge, left edge. Lanes, one-way roads and the turning lane in the middle come from GTA V's road links.
+-- Flags: 1 = cars go this way, 2 = cars go the other way, 4 = highway, 8 = people walk here, 16 = narrow track.
+-- Written as differences from the row before, x, y and places in decimetres, heights in centimetres.
 local STEP = 4
 local ROADS = {}
-for _, q in ipairs(require("vc2vi_roads_1")) do table.insert(ROADS, q) end
-for _, q in ipairs(require("vc2vi_roads_2")) do table.insert(ROADS, q) end
-local CARS, WALKERS = 9, 12
-local LANE, EDGE = 2.5, 4.6 -- metres from the middle of the road; it is flat up to 4.7, then the snow bank starts
-local CAR_SPEED = 13.0 -- m/s
+--ROADS--
+local CARS, WALKERS, FAST_CARS = 9, 8, 15 -- FAST_CARS: near a highway
+local CAR_SPEED, HIGHWAY_SPEED = 13.0, 29.0 -- m/s
 local HEADING = 1.0 -- headings are radians here
 -- metres from the player: where they start in view of the camera, where they start behind it, where they are taken away
 local SEEN = { car = { 260.0, 320.0 }, walk = { 170.0, 215.0 } }
@@ -53,7 +54,7 @@ local function exists(h)
 end
 
 -- the roads as lines: distance along each for every point. pick() makes one of them the current road for all functions below.
-local ROAD, GROUND, at, LEN, TURN, LIMIT, road_no
+local ROAD, GROUND, ACROSS, at, LEN, TURN, LIMIT, road_no
 local R = {}
 local function rows(text, unit)
     local out, last = {}, {}
@@ -69,7 +70,7 @@ local function rows(text, unit)
 end
 local function read_road(k)
     local q = ROADS[k]
-    local P, G = rows(q[1], { 10, 10, 100 }), rows(q[2], { 100, 100, 100, 100 })
+    local P, G, X = rows(q[1], { 10, 10, 100 }), rows(q[2], { 100, 100, 100, 100, 100, 100 }), rows(q[3], { 10, 10, 10, 10, 10, 10, 1 })
     local A, T = { 0 }, {}
     local box = { P[1][1], P[1][2], P[1][1], P[1][2] }
     for i, a in ipairs(P) do
@@ -78,12 +79,14 @@ local function read_road(k)
         local b, c = P[math.max(i - 1, 1)], P[math.min(i + 1, #P)]
         T[i] = math.atan2(-(c[1] - b[1]), c[2] - b[2]) -- direction, so that it changes smoothly between the points
     end
-    R[k] = { P = P, G = G, at = A, len = A[#P], T = T, box = box, L = { [1] = {}, [-1] = {} } }
+    local fast = 0
+    for _, x in ipairs(X) do if bit32.band(x[7], 4) > 0 then fast += 1 end end
+    R[k] = { fast = fast > #X / 2, X = X, P = P, G = G, at = A, len = A[#P], T = T, box = box, L = { [1] = {}, [-1] = {} } }
 end
 local function pick(k)
     if k == road_no then return end
     local q = R[k]
-    road_no, ROAD, GROUND, at, LEN, TURN, LIMIT = k, q.P, q.G, q.at, q.len, q.T, q.L
+    road_no, ROAD, GROUND, ACROSS, at, LEN, TURN, LIMIT = k, q.P, q.G, q.X, q.at, q.len, q.T, q.L
 end
 local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
 local function on_road(s, dir, side) -- point at s metres; dir 1 = east, -1 = west; side = metres to the right of the way it goes
@@ -99,12 +102,30 @@ local function on_road(s, dir, side) -- point at s metres; dir 1 = east, -1 = we
     if dir < 0 then h += math.pi end
     return a[1] + (b[1] - a[1]) * t + math.cos(h) * side, a[2] + (b[2] - a[2]) * t + math.sin(h) * side, a[3] + (b[3] - a[3]) * t, wrap(h)
 end
-local COLUMN = { [-1] = { [true] = 1, [false] = 2 }, [1] = { [true] = 4, [false] = 3 } }
-local function ground(s, dir, side) -- height of the ground s metres along, on the edge or in the lane
-    local col = COLUMN[(side > 0) == (dir > 0) and 1 or -1][math.abs(side) > 3.5]
+local function flag(s, bit) return bit32.band(ACROSS[math.clamp(math.floor(s / STEP + 0.5) + 1, 1, #ACROSS)][7], bit) > 0 end
+local function goes(s, dir) return flag(s, dir > 0 and 1 or 2) end -- may cars go this way here?
+local COLUMN = { [1] = { 1, 2, 5, 6 }, [-1] = { 3, 4, 6, 5 } }
+local function place(s, dir, lane) -- metres to the right of the line, seen the way it goes; lane 1 = right, 2 = left, 3 = right edge, 4 = left edge
+    local f = math.clamp(s / STEP, 0, #ACROSS - 1.001)
+    local i, col = math.floor(f), COLUMN[dir][lane]
+    local a, b = ACROSS[i + 1][col], ACROSS[i + 2][col]
+    return (a + (b - a) * (f - i)) * dir
+end
+local function height(i, x) -- of the ground at row i, x metres to the right of the line
+    local X, G = ACROSS[i], GROUND[i]
+    local lo, hi, zl, zh = -math.huge, math.huge, nil, nil
+    for c = 1, 6 do
+        local q = X[c]
+        if q <= x and q > lo then lo, zl = q, G[c] end
+        if q >= x and q < hi then hi, zh = q, G[c] end
+    end
+    if not zl then return zh elseif not zh then return zl elseif hi - lo < 0.05 then return zl end
+    return zl + (zh - zl) * (x - lo) / (hi - lo)
+end
+local function ground(s, dir, side) -- height of the ground s metres along, side metres to the right of the way it goes
     local f = math.clamp(s / STEP, 0, #GROUND - 1.001)
     local i = math.floor(f)
-    local a, b = GROUND[i + 1][col], GROUND[i + 2][col]
+    local a, b = height(i + 1, side * dir), height(i + 2, side * dir)
     return a + (b - a) * (f - i)
 end
 local function nearest(x, y, hint) -- where on the road is this? metres along it, metres away from it, metres to the right (looking east)
@@ -134,14 +155,15 @@ pick(k)
 for i = 1, #ROAD do
     local a, b = math.max(i - 2, 1), math.min(i + 2, #ROAD)
     local bend = math.abs(wrap(TURN[b] - TURN[a])) / math.max(at[b] - at[a], 1)
-    local v = math.min(CAR_SPEED, math.sqrt(GRIP / math.max(bend, 0.0001)))
+    local fast = bit32.band(ACROSS[i][7], 4) > 0
+    local v = math.min(fast and HIGHWAY_SPEED or bit32.band(ACROSS[i][7], 16) > 0 and 10 or CAR_SPEED, math.sqrt((fast and 4.0 or GRIP) / math.max(bend, 0.0001)))
     LIMIT[1][i], LIMIT[-1][i] = v, v
 end
 for i = #ROAD - 1, 1, -1 do LIMIT[1][i] = math.min(LIMIT[1][i], math.sqrt(LIMIT[1][i + 1] ^ 2 + 2 * BRAKE * (at[i + 1] - at[i]))) end
 for i = 2, #ROAD do LIMIT[-1][i] = math.min(LIMIT[-1][i], math.sqrt(LIMIT[-1][i - 1] ^ 2 + 2 * BRAKE * (at[i] - at[i - 1]))) end
 end
 local function limit(s, dir) return LIMIT[dir][math.clamp(math.floor(s / STEP + 0.5) + 1, 1, #ROAD)] end
-local function stop_for(gap) return math.sqrt(2 * 3.0 * math.max(gap, 0)) end -- speed that still stops within gap metres
+local function stop_for(gap, v) return math.sqrt((v or 0) ^ 2 + 2 * 3.0 * math.max(gap, 0)) end -- speed that still slows down to v within gap metres
 
 -- The game may ignore the first delete (a car still being made, a person getting in): keep asking until the handle is gone.
 local function kill(q)
@@ -260,17 +282,54 @@ local function guide(o) -- a new short leg along the road
     if off > 40 then return false end
     if o.car then
         if not o.glide and not o.parked then
-            local x, y, z = on_road(s + o.dir * 15, o.dir, LANE)
-            call("TASK::TASK_VEHICLE_DRIVE_STRAIGHT_TO_POINT", "h,h,v3,f32,f32,i32,b->", o.ped, o.car, x, y, z, CAR_SPEED, 3.0, 0, false)
+            local x, y, z = on_road(s + o.dir * 15, o.dir, place(s + o.dir * 15, o.dir, o.lane))
+            call("TASK::TASK_VEHICLE_DRIVE_STRAIGHT_TO_POINT", "h,h,v3,f32,f32,i32,b->", o.ped, o.car, x, y, z, limit(s, o.dir), 3.0, 0, false)
         end
     else
         -- People out here have no physics: they go in a straight line to the target, height included. So the target is a
         -- point close by, at the height of the hips above the real ground.
-        local x, y = on_road(s + o.dir * 9, o.dir, o.side)
+        local side = place(s + o.dir * 9, o.dir, o.lane)
+        if not flag(s + o.dir * 9, 8) then return false end -- out of town: nobody walks there
+        local x, y = on_road(s + o.dir * 9, o.dir, side)
         -- packed task record: target, {speed 1.0, time -1}, the rest zero
-        call("TASK::TASK_GO_STRAIGHT_TO_COORD", "h,v3,u64,u64,u64,u64,u64,u64,u64,u64->", o.ped, x, y, ground(s + o.dir * 9, o.dir, o.side) + TALL, WALK, "0x0", "0x0", "0x0", "0x0", "0x0", "0x0", "0x0")
+        call("TASK::TASK_GO_STRAIGHT_TO_COORD", "h,v3,u64,u64,u64,u64,u64,u64,u64,u64->", o.ped, x, y, ground(s + o.dir * 9, o.dir, side) + TALL, WALK, "0x0", "0x0", "0x0", "0x0", "0x0", "0x0", "0x0")
     end
-    return s > 60 and s < LEN - 60
+    return o.car ~= nil and s > 12 and s < LEN - 12 or s > 60 and s < LEN - 60
+end
+
+-- Where a road ends or its lane stops (two carriageways become one road) the car goes on along the road that takes over there.
+local function hand_over(o)
+    local s, dir, from = o.s, o.dir, o.road
+    local left = dir > 0 and LEN - s or s
+    if left > 26 and goes(s + dir * 14, dir) then return end
+    local x, y, _, h = on_road(s, dir, place(s, dir, o.lane))
+    local best, bd = nil, 7.0
+    for k, q in ipairs(R) do
+        local b = q.box
+        if k ~= from and x > b[1] - 20 and x < b[3] + 20 and y > b[2] - 20 and y < b[4] + 20 then
+            pick(k)
+            local t = nearest(x, y)
+            for _, d in ipairs({ 1, -1 }) do
+                local rest = d > 0 and LEN - t or t
+                if rest > 60 and goes(t, d) and goes(t + d * 20, d) then
+                    for lane = 1, 2 do
+                        local ex, ey, _, eh = on_road(t, d, place(t, d, lane))
+                        local far = math.sqrt((ex - x) ^ 2 + (ey - y) ^ 2)
+                        if far < bd and math.abs(wrap(eh - h)) < 0.45 then best, bd = { k, t, d, lane }, far end
+                    end
+                end
+            end
+        end
+    end
+    if best then
+        made.handed = (made.handed or 0) + 1
+        pick(best[1])
+        o.road, o.s, o.dir, o.lane, o.pass = best[1], best[2], best[3], best[4], nil
+        local _, _, right = nearest(x, y, o.s)
+        o.lat = right * o.dir
+        pls[o.road] = nil
+        pick(from)
+    end
 end
 
 local function count(kind)
@@ -287,14 +346,20 @@ local function choose(px, py)
         if px > b[1] - 250 and px < b[3] + 250 and py > b[2] - 250 and py < b[4] + 250 then
             pick(k)
             local _, off = nearest(px, py)
-            local w = off < 250 and math.random() / (40 + off) or 0
+            local w = off < 250 and math.random() / (40 + off) * (q.fast and 3 or 1) or 0
             if w > bw then best, bw = k, w end
         end
     end
     return best
 end
+local many = CARS
 local function begin(px, py)
-    local c, w = count("car") < CARS, count("walk") < WALKERS
+    many = CARS
+    for _, q in ipairs(R) do
+        local b = q.box
+        if q.fast and px > b[1] - 150 and px < b[3] + 150 and py > b[2] - 150 and py < b[4] + 150 then many = FAST_CARS break end
+    end
+    local c, w = count("car") < many, count("walk") < WALKERS
     local kind = c and (seq % 2 == 0 or not w) and "car" or w and "walk" or nil
     if not kind then return end
     local k = choose(px, py)
@@ -313,7 +378,13 @@ local function begin(px, py)
     end
     if s < 80 or s > LEN - 80 then return end
     local dir = kind == "car" and -ahead or (math.random() < 0.5 and 1 or -1) -- cars come towards the player
-    local side = kind == "car" and LANE or (math.random() < 0.5 and EDGE or -EDGE)
+    if kind == "car" and not goes(s, dir) then -- one way: from behind, or going away in front of a player who drives
+        dir = -dir
+        if not goes(s, dir) or speed_now < 8 and math.random() < 0.7 then return end
+    elseif kind == "car" and speed_now > 12 and math.random() < 0.4 and goes(s, -dir) then dir = -dir end
+    if kind == "walk" and not flag(s, 8) then return end
+    local lane = kind == "car" and (math.random() < 0.6 and 1 or 2) or (math.random() < 0.5 and 3 or 4)
+    local side = place(s, dir, lane)
     local x, y, _, h = on_road(s, dir, side)
     local z = ground(s, dir, side)
     if (x - px) ^ 2 + (y - py) ^ 2 < (near[1] * 0.8) ^ 2 then return end -- the road can bend back
@@ -333,7 +404,7 @@ local function begin(px, py)
         old = table.remove(pool, 1)
         if not exists(old.car) then old = nil end
     end
-    busy = { road = k, kind = kind, dir = dir, side = side, s = s, x = x, y = y, z = z, h = h, t = 0, step = "load",
+    busy = { road = k, kind = kind, dir = dir, lane = lane, side = side, s = s, x = x, y = y, z = z, h = h, t = 0, step = "load",
         ped_model = vise.mm3_64(PED_MODELS[seq % #PED_MODELS + 1]), car_model = kind == "car" and vise.mm3_64(CAR_MODELS[seq // 2 % #CAR_MODELS + 1]) or nil }
     if old then
         used += 1
@@ -441,25 +512,43 @@ for k, v in pairs({ ["0x1226EFAFEE3CCE80"] = 0.575, ["0x5003005B5D442414"] = 0.7
         if tostring(m) == k then ride[m] = v end
     end
 end
+local function beside(o, s) -- where a car goes to pass: the other lane of its own side, else the lane of the other direction
+    local a, b = place(s, o.dir, 1), place(s, o.dir, 2)
+    if a - b > 2 then return o.lane == 1 and b or a end
+    if goes(s, -o.dir) then return -place(s, -o.dir, 1) end
+    return a - 3.5
+end
 local function clear_ahead(o) -- the speed that is safe here: bends, the player, cars in front, all measured along the road
     local goal = limit(o.s, o.dir)
+    if goal > 20 then goal *= (o.lane == 2 and 1.1 or 0.95) * (0.94 + 0.12 * (o.x and (o.road * 7 + (o.born or 0)) % 10 / 10 or 0.5)) end
+    local v = o.speed or 0
+    local far = math.max(60, 25 + v * v / 5)
     local gap = (pl.s - o.s) * o.dir
-    if o.pass then goal = math.min(goal, 5) end -- round something, slowly
-    if gap > 0 and gap < 60 and math.abs(pl.right * o.dir - (o.pass and -LANE or LANE)) < (mycar and 2.9 or 2.2) then goal = math.min(goal, stop_for(gap - (mycar and 10 or 7.5))) end
+    local mine = place(o.s, o.dir, o.lane)
+    if o.pass then goal, mine = math.min(goal, 5), beside(o, o.s) end -- round something, slowly
+    if gap > 0 and gap < far and math.abs(pl.right * o.dir - mine) < (mycar and 2.7 or 2.2) then goal = math.min(goal, stop_for(gap - (mycar and 10 or 7.5), mycar and pl.along and math.max(pl.along * o.dir, 0) or 0)) end
     for _, q in ipairs(list) do
         if q ~= o and q.car and q.road ~= o.road then -- crossing roads: the one further down the list lets the other through
             local dx, dy = (q.x or 1e9) - (o.x or 0), (q.y or 1e9) - (o.y or 0)
             local d2 = dx * dx + dy * dy
-            if d2 < 900 and o.head_x and dx * o.head_x + dy * o.head_y > 0.5 * math.sqrt(d2) and o.road > q.road and (q.speed or 0) > 1 then
-                goal = math.min(goal, stop_for(math.sqrt(d2) - 12))
-            elseif d2 < 225 and o.head_x and dx * o.head_x + dy * o.head_y > 0.8 * math.sqrt(d2) then
-                goal = math.min(goal, stop_for(math.sqrt(d2) - 8.5))
+            if d2 < 14400 and o.head_x and q.head_x then
+                local front, off = dx * o.head_x + dy * o.head_y, math.abs(dx * o.head_y - dy * o.head_x)
+                local same = o.head_x * q.head_x + o.head_y * q.head_y
+                if same > 0.8 then -- the same way on another line (before or after a merge)
+                    if front > 0 and off < 2.2 then goal = math.min(goal, stop_for(front - 9, q.speed)) end
+                elseif same > -0.8 and d2 < 900 then
+                    if front > 0.5 * math.sqrt(d2) and o.road > q.road and (q.speed or 0) > 1 then
+                        goal = math.min(goal, stop_for(math.sqrt(d2) - 12))
+                    elseif d2 < 225 and front > 0.8 * math.sqrt(d2) then
+                        goal = math.min(goal, stop_for(math.sqrt(d2) - 8.5))
+                    end
+                end
             end
         elseif q.road ~= o.road then
-            -- people and cars of another road do not count
+            -- people of another road do not count
         elseif q ~= o and q.car and q.dir == o.dir and q.s then
             local g = (q.s - o.s) * o.dir
-            if g > 0 and g < 45 then goal = math.min(goal, stop_for(g - 8.5)) end
+            if g > 0 and g < far and math.abs((q.lat or place(q.s, q.dir, q.lane)) - (o.lat or mine)) < 2.4 then goal = math.min(goal, stop_for(g - 8.5, q.speed)) end
         elseif q ~= o and q.pass and q.dir ~= o.dir then -- somebody comes round on this side: let them
             local g = (q.s - o.s) * o.dir
             if g > 0 and g < 60 then goal = math.min(goal, stop_for(g - 16)) end
@@ -477,13 +566,15 @@ local function glide(o, px, py, dt) -- far away: along the road without physics
     local goal = clear_ahead(o)
     o.speed = math.clamp(goal, (o.speed or goal) - 6 * dt, (o.speed or goal) + PULL * dt)
     o.s += o.dir * o.speed * dt
-    local x, y, _, h = on_road(o.s, o.dir, LANE)
-    local z = ground(o.s, o.dir, LANE)
+    local side = place(o.s, o.dir, o.lane)
+    local x, y, _, h = on_road(o.s, o.dir, side)
+    local z = ground(o.s, o.dir, side)
     o.head, o.x, o.y, o.since = h, x, y, now()
     o.head_x, o.head_y = -math.sin(h), math.cos(h)
     local up = o.car_model and ride[o.car_model] or 0.6
     move(o.car, x, y, z + up)
-    call("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", o.car, math.atan2(ground(o.s + o.dir * 2, o.dir, LANE) - ground(o.s - o.dir * 2, o.dir, LANE), 4), 0.0, h, 2, true)
+    call("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", o.car, math.atan2(ground(o.s + o.dir * 2, o.dir, side) - ground(o.s - o.dir * 2, o.dir, side), 4), 0.0, h, 2, true)
+    hand_over(o)
     if (x - px) ^ 2 + (y - py) ^ 2 < GLIDE_IN ^ 2 then -- near enough: real physics from here
         o.glide, o.held, o.bend = false, false, nil
         call("ENTITY::SET_ENTITY_COLLISION", "h,b,b->", o.car, true, true)
@@ -497,8 +588,11 @@ local function steer(o, px, py, dt)
     local x, y, cz = pos(o.car)
     if not x then return end
     if (x - px) ^ 2 + (y - py) ^ 2 > GLIDE_OUT ^ 2 then o.x, o.y = x, y return glide(o, px, py, 0) end
-    local s = nearest(x, y, o.s)
-    o.s, o.x, o.y = s, x, y
+    o.s, o.x, o.y = nearest(x, y, o.s), x, y
+    hand_over(o)
+    road_of(o)
+    local s = o.s
+    local mine = place(s, o.dir, o.lane)
     local ok, h = call("ENTITY::GET_ENTITY_HEADING", "h->f32", o.car)
     local ok2, vx, vy, vz = call("ENTITY::GET_ENTITY_VELOCITY", "h,i32->v3", o.car, -1)
     if not ok or not ok2 then return end
@@ -525,7 +619,7 @@ local function steer(o, px, py, dt)
     if o.look % 16 == 0 then -- any other vehicle ahead, also one that was left on the road
         o.wall = false
         for _, d in ipairs({ 9.0, 14.0 }) do
-            local wx, wy, wz = on_road(s + o.dir * d, o.dir, o.pass and -LANE or LANE)
+            local wx, wy, wz = on_road(s + o.dir * d, o.dir, o.pass and beside(o, s) or mine)
             local v = closest_car(wx, wy, wz, 3.0)
             if v and v ~= o.car then
                 local mine = false
@@ -537,13 +631,13 @@ local function steer(o, px, py, dt)
     if o.wall or o.car == mytry then goal = 0 end
     -- A car left on the road, or the player standing still in theirs: wait a moment, then go round if nothing comes.
     local ahead_pl = (pl.s - s) * o.dir
-    local block = o.wall or mycar and pl.slow and ahead_pl > 0 and ahead_pl < 16 and math.abs(pl.right * o.dir - LANE) < 2.9
+    local block = o.wall or mycar and pl.slow and ahead_pl > 0 and ahead_pl < 16 and math.abs(pl.right * o.dir - mine) < 2.9
     if o.pass then
         local gone = (s - o.pass) * o.dir
         if gone > 18 and o.look % 8 == 0 then
             local clear = true
             for _, d in ipairs({ -6.0, 0.0, 6.0 }) do
-                local wx, wy, wz = on_road(s + o.dir * d, o.dir, LANE)
+                local wx, wy, wz = on_road(s + o.dir * d, o.dir, mine)
                 local v = closest_car(wx, wy, wz, 2.6)
                 if v and v ~= o.car then clear = false end
             end
@@ -552,7 +646,7 @@ local function steer(o, px, py, dt)
     elseif block and o.speed < 0.5 and o.car ~= mytry then
         o.wait = o.wait or now()
         if now() - o.wait > 2 and o.look % 8 == 0 then
-            local clear = math.abs(pl.right * o.dir + LANE) > 2.9 or ahead_pl < -8 or ahead_pl > 45
+            local clear = math.abs(pl.right * o.dir - beside(o, s)) > 2.9 or ahead_pl < -8 or ahead_pl > 45
             for _, q in ipairs(list) do
                 if q ~= o and q.car and q.s and q.road == o.road then
                     local g = (q.s - s) * o.dir
@@ -560,7 +654,7 @@ local function steer(o, px, py, dt)
                 end
             end
             for _, d in ipairs({ 6.0, 12.0, 18.0 }) do
-                local wx, wy, wz = on_road(s + o.dir * d, o.dir, -LANE)
+                local wx, wy, wz = on_road(s + o.dir * d, o.dir, beside(o, s))
                 if closest_car(wx, wy, wz, 2.4) then clear = false end
             end
             if clear then
@@ -571,8 +665,8 @@ local function steer(o, px, py, dt)
     else
         o.wait = nil
     end
-    local lat = o.pass and -LANE or LANE
-    o.lat = (o.lat or LANE) + math.clamp(lat - (o.lat or LANE), -3 * dt, 3 * dt)
+    local lat = o.pass and beside(o, s) or mine
+    o.lat = (o.lat or mine) + math.clamp(lat - (o.lat or mine), -3 * dt, 3 * dt)
     o.speed = math.clamp(goal, o.speed - 6 * dt, o.speed + PULL * dt)
     -- Standing: held fast, so that it neither creeps nor shakes and the player can get in (the game's own drivers
     -- roll backwards here, brakes or not). With the player driving close by it stays loose: a crash must be a crash.
@@ -586,7 +680,7 @@ local function steer(o, px, py, dt)
         o.speed, o.held, o.bend = 0, false, nil
     else
         -- like a driver: aim at a point of the lane a little ahead and turn no more than the wheels can
-        local ahead = math.clamp(o.speed * 0.6, 5, 9)
+        local ahead = math.clamp(o.speed * 0.6, 5, 18)
         local tx, ty = on_road(s + o.dir * ahead, o.dir, o.lat)
         local a = wrap(math.atan2(-(tx - x), ty - y) - h)
         local bend = math.clamp(2 * math.sin(math.clamp(a, -1.2, 1.2)) / ahead, -0.17, 0.17) -- 1 / radius, at least 6 m
@@ -605,7 +699,7 @@ local function steer(o, px, py, dt)
         o.held = true
     end
     if o.speed > 8 and not o.pass and tick - o.born > 200 then
-        local up = cz - ground(s, o.dir, LANE)
+        local up = cz - ground(s, o.dir, mine)
         if o.car_model and up > 0.2 and up < 1.5 then ride[o.car_model] = (ride[o.car_model] or up) * 0.98 + up * 0.02 end
     end
     -- stuck for good (pushed off, upside down, in a jam): taken away, sooner when nobody is near
@@ -638,7 +732,7 @@ local function afloat(o)
     local s, off = nearest(x, y, o.at_s)
     if off > 12 then return end
     o.at_s = s
-    local want = ground(s, o.dir, o.side) + TALL
+    local want = ground(s, o.dir, place(s, o.dir, o.lane)) + TALL
     if z < want - 0.05 then
         call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", o.ped, x, y, want, true, false, false, 0.0)
         made.held = (made.held or 0) + 1
@@ -695,7 +789,9 @@ vise.on_tick(function()
     for k in pairs(wanted) do
         pick(k)
         local s, _, right = nearest(px, py)
-        pls[k] = { s = s, right = right, slow = speed_now < 0.7 }
+        local old = pls[k]
+        local along = old and dt > 0 and math.clamp((s - old.s) / dt, -60, 60) or 0
+        pls[k] = { s = s, right = right, slow = speed_now < 0.7, along = (old and old.along or along) * 0.9 + along * 0.1 }
     end
     for i = #list, 1, -1 do
         local o = list[i]
@@ -751,7 +847,7 @@ vise.on_tick(function()
         end
     end
     if tick % 5 ~= 0 then return end
-    local here = on and px > 1350 and px < 5100 and py > 3250 and py < 7700 and pz > -3
+    local here = on and px > 1350 and px < 5200 and py > 3250 and py < 7700 and pz > -3
     if here and not busy and tick % 30 == 0 then begin(px, py) end
     -- one of them per pass
     local n = #list
@@ -795,8 +891,11 @@ vise.on_tick(function()
         for _, o in ipairs(list) do if o.x then
             road_of(o)
             local _, _, z = pos(o.car or o.ped)
-            local rz = ground((nearest(o.x, o.y)), o.dir, o.side)
-            table.insert(t, string.format("%s %.0f %.0f %+.1f", o.kind, o.x, o.y, (z or 0) - rz))
+            local rz = ground((nearest(o.x, o.y)), o.dir, place((nearest(o.x, o.y)), o.dir, o.lane))
+            local along, _, right = nearest(o.x, o.y)
+            local _, speed = call("ENTITY::GET_ENTITY_SPEED", "h->f32", o.car or o.ped)
+            -- place, height above the ground, speed in m/s, metres beside its lane
+            table.insert(t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - rz, tonumber(speed) or -1, tostring(o.lane), right * o.dir - place(along, o.dir, o.lane)))
         end end
         log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d woken %d hidden %d taken %d hits %d passes %d free %d depot %d again %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
             made.noseat, made.stuck, made.orphans, #trash, made.woken or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, table.concat(t, ", "))

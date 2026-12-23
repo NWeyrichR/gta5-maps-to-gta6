@@ -537,6 +537,39 @@ fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
     n
 }
 
+// ---- ONLY OUR MAP ----
+// While our script says that the player is on the ported map, no stock map file is loaded at all: every one but ours gets a reach of nothing.
+// When the player leaves, all get their stock reach back. Changes memory only.
+const ON_OUR_MAP: u32 = 0x5C2B_1001; // sent every half second
+static HERE_AT: AtomicU64 = AtomicU64::new(0);
+fn alone(base: usize, ours: &[usize; 3], kept: &mut Vec<(usize, f32)>) -> i64 {
+    let at = HERE_AT.load(Relaxed);
+    let want = at != 0 && unsafe { GetTickCount64() }.saturating_sub(at) < 10_000;
+    let store = base + MAP_STORE;
+    let Some(count) = get::<u32>(store + SLOT_COUNT).map(|n| n as usize).filter(|n| *n > 1000 && *n < 400_000) else { return 0 };
+    let Some(reach) = ptr(store + 0xC8 + 0x80).filter(|p| writable(*p, 4 * count)) else { return 0 };
+    let cell = |slot: usize| (reach + 4 * slot) as *mut f32;
+    if !want {
+        let n = kept.len() as i64;
+        for (slot, r2) in kept.drain(..) {
+            if slot < count {
+                unsafe { cell(slot).write_unaligned(r2) }
+            }
+        }
+        return -n;
+    }
+    let mut n = 0;
+    for slot in (0..count).filter(|s| OUR_MAPS.iter().all(|m| m.0 != *s) && !ours.contains(s)) {
+        let r2 = unsafe { cell(slot).read_unaligned() };
+        if r2.is_finite() && r2 > 0.02 {
+            kept.push((slot, r2));
+            unsafe { cell(slot).write_unaligned(0.01) }
+            n += 1;
+        }
+    }
+    n
+}
+
 // ---- CALM DEATH: no slow motion ----
 // Our main script tells the plugin that the player is dead through a native the plugin sees anyway: SET_ENTITY_HEALTH with an
 // impossible value. That call never reaches the game; every other one goes on as if nothing were here.
@@ -547,50 +580,66 @@ const TIME_SCALES: usize = 0x6DD_88F0; // seven f32, the smallest rules: 0 = the
 static WAY_ON: AtomicUsize = AtomicUsize::new(0);
 static DEAD_AT: AtomicU64 = AtomicU64::new(0);
 unsafe extern "system" fn set_health(call: *const *const u64) {
-    if *(*call).add(2) as u32 == IS_DEAD {
-        DEAD_AT.store(GetTickCount64(), Relaxed);
-        return;
+    match *(*call).add(2) as u32 {
+        IS_DEAD => return DEAD_AT.store(GetTickCount64(), Relaxed),
+        ON_OUR_MAP => return HERE_AT.store(GetTickCount64(), Relaxed),
+        _ => {}
     }
     let go: extern "system" fn(*const *const u64) = std::mem::transmute(WAY_ON.load(Relaxed));
     go(call)
 }
-fn listen(base: usize) -> Result<(), &'static str> {
-    unsafe {
-        let (at, first) = (base + SET_HEALTH.0, SET_HEALTH.1);
-        if (0..first.len()).any(|k| get::<u8>(at + k) != Some(first[k])) {
-            return Err("the handler looks different");
-        }
-        let mut page = 0; // within reach of a five-byte jump
-        for k in 1..0x700 {
-            page = VirtualAlloc((base & !0xFFFF) - k * 0x10_0000, 0x1000, 0x3000, 0x40);
-            if page != 0 {
-                break;
-            }
-        }
-        if page == 0 {
-            return Err("no room near the game");
-        }
-        let far = |at: usize, to: usize| {
-            (at as *mut [u8; 6]).write([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]; address
-            ((at + 6) as *mut usize).write_unaligned(to);
-        };
-        far(page, set_health as *const () as usize);
-        std::ptr::copy_nonoverlapping(first.as_ptr(), (page + 0x20) as *mut u8, first.len());
-        far(page + 0x20 + first.len(), at + first.len());
-        WAY_ON.store(page + 0x20, Relaxed);
-        let mut word = get::<u64>(at).ok_or("unreadable")?.to_le_bytes();
-        word[0] = 0xE9;
-        word[1..5].copy_from_slice(&((page as i64 - at as i64 - 5) as i32).to_le_bytes());
-        let mut old = 0;
-        if VirtualProtect(at, 8, 0x40, &mut old) == 0 {
-            return Err("the handler cannot be written");
-        }
-        (*(at as *const AtomicU64)).store(u64::from_le_bytes(word), std::sync::atomic::Ordering::SeqCst); // 8 aligned bytes at once
-        VirtualProtect(at, 8, old, &mut old);
-        FlushInstructionCache(-1, at, 8);
+// Leads a function of the game through ours. first = its first whole instructions (5 bytes or more), none of which depends on its place.
+unsafe fn lead(base: usize, rva: usize, first: &[u8], to: usize, way_on: &AtomicUsize) -> Result<(), &'static str> {
+    let at = base + rva;
+    if (0..first.len()).any(|k| get::<u8>(at + k) != Some(first[k])) {
+        return Err("the function looks different");
     }
+    // within reach of a five-byte jump
+    let page = (1..0x700).map(|k| VirtualAlloc((base & !0xFFFF) - k * 0x10_0000, 0x1000, 0x3000, 0x40)).find(|p| *p != 0).ok_or("no room near the game")?;
+    let far = |at: usize, to: usize| {
+        (at as *mut [u8; 6]).write([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]; address
+        ((at + 6) as *mut usize).write_unaligned(to);
+    };
+    far(page, to);
+    std::ptr::copy_nonoverlapping(first.as_ptr(), (page + 0x20) as *mut u8, first.len());
+    far(page + 0x20 + first.len(), at + first.len());
+    way_on.store(page + 0x20, Relaxed);
+    let mut word = get::<u64>(at).ok_or("unreadable")?.to_le_bytes();
+    word[0] = 0xE9;
+    word[1..5].copy_from_slice(&((page as i64 - at as i64 - 5) as i32).to_le_bytes());
+    let mut old = 0;
+    if VirtualProtect(at, 8, 0x40, &mut old) == 0 {
+        return Err("the function cannot be written");
+    }
+    (*(at as *const AtomicU64)).store(u64::from_le_bytes(word), std::sync::atomic::Ordering::SeqCst); // 8 aligned bytes at once
+    VirtualProtect(at, 8, old, &mut old);
+    FlushInstructionCache(-1, at, 8);
     Ok(())
 }
+
+// ---- NO DEADLY BORDER ----
+// Effects on an entity: list + 0x1C = count, entries of 0x78 from +0x20, the definition at +0x38 of an entry (valid with bit 0 at +0x70); bit 2 at +0xC0 of it kills at once.
+const BORDER: u32 = 0x5595_784F; // at +0x1C of the entry: what the border of the map sends after 61 s outside; any other death goes on
+const DEADLY: (usize, &[u8]) = (0x4BC_3070, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54]);
+static DEADLY_ON: AtomicUsize = AtomicUsize::new(0);
+static SEEN: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn deadly(a: usize, who: usize, list: usize) {
+    let go: extern "system" fn(usize, usize, usize) = std::mem::transmute(DEADLY_ON.load(Relaxed));
+    let n = get::<u32>(list + 0x1C).unwrap_or(0) as usize;
+    let border = (0..n.min(64)).any(|k| {
+        let entry = list + 0x20 + k * 0x78;
+        get::<u32>(entry + 0x1C) == Some(BORDER)
+            && get::<u8>(entry + 0x70).is_some_and(|f| f & 1 != 0)
+            && get::<usize>(entry + 0x38).and_then(|def| get::<u8>(def + 0xC0)).is_some_and(|f| f & 4 != 0)
+    });
+    if border && SEEN.fetch_add(1, Relaxed) == 0 {
+        log(&here(), "the border wanted to kill and was stopped");
+    }
+    if !border {
+        go(a, who, list)
+    }
+}
+
 fn keep_time(base: usize) {
     loop {
         let at = DEAD_AT.load(Relaxed);
@@ -607,26 +656,81 @@ fn keep_time(base: usize) {
     }
 }
 
+// ---- OUR OWN LEVEL ----
+// A level is a list of packages (vehicles, scripts, terrain ...) in its .meta file. For each one the game asks a function whether to keep it.
+// vc2vi_level.txt holds one piece of a path per line: packages with it in their path are left out, as if the level did not have them. A line with ! in front keeps a package all the same.
+const KEEP_FILE: (usize, &[u8]) = (0x535_25C0, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28]);
+static KEEP_ON: AtomicUsize = AtomicUsize::new(0);
+static LEFT_OUT: AtomicUsize = AtomicUsize::new(0);
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+static PACKAGES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new()); // with vc2vi_debug.txt: every package asked for
+static LEAVE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+unsafe extern "system" fn keep_file(path: *const u8) -> u64 {
+    ASKED.fetch_add(1, Relaxed);
+    let mut n = 0;
+    while n < 128 && *path.add(n) != 0 {
+        n += 1;
+    }
+    let name = std::slice::from_raw_parts(path, n);
+    let holds = |w: &str| name.windows(w.len()).any(|p| p.eq_ignore_ascii_case(w.as_bytes()));
+    let leave = LEAVE.get().is_some_and(|l| l.iter().any(|w| !w.starts_with('!') && holds(w)) && !l.iter().any(|w| w.starts_with('!') && holds(&w[1..])));
+    if GAME.load(Relaxed) != 0 {
+        if let Ok(mut l) = PACKAGES.lock() {
+            l.push(format!("{} {}", if leave { '-' } else { '+' }, String::from_utf8_lossy(name)));
+        }
+    }
+    if leave {
+        LEFT_OUT.fetch_add(1, Relaxed);
+        return 0;
+    }
+    let way_on: unsafe extern "system" fn(*const u8) -> u64 = std::mem::transmute(KEEP_ON.load(Relaxed));
+    way_on(path)
+}
+
+fn load_level(dir: &PathBuf) -> bool {
+    let words: Vec<String> = std::fs::read_to_string(dir.join("vc2vi_level.txt")).unwrap_or_default().lines().map(|l| l.trim().to_string()).filter(|l| l.len() > 3 && !l.starts_with('#')).collect();
+    let any = !words.is_empty();
+    let _ = LEAVE.set(words);
+    any
+}
+
 fn run() {
     let dir = here();
     let cells = load_cells(&dir);
     let mut names = load_names(&dir);
     let mut labels = 0;
     let (mut scenery, mut culls) = (None, 0);
+    let mut kept = Vec::new();
     log(&dir, &format!("vc2vi_map: started, {} cell(s), {} name(s)", cells.len(), names.len()));
+    let own_level = load_level(&dir);
     let base = loop {
         if let Some(b) = find_game() {
             break b;
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::thread::sleep(std::time::Duration::from_millis(if own_level { 5 } else { 1000 }));
     };
     log(&dir, &format!("game image at {base:#x}"));
+    if own_level {
+        if dir.join("vc2vi_debug.txt").exists() {
+            GAME.store(base, Relaxed);
+        }
+        match unsafe { lead(base, KEEP_FILE.0, KEEP_FILE.1, keep_file as *const () as usize, &KEEP_ON) } {
+            Ok(()) => log(&dir, "our own level: packages will be left out"),
+            Err(e) => log(&dir, &format!("the level stays as it is: {e}")),
+        }
+    }
+    let mut left_out = 0;
     if dir.join("vc2vi_debug.txt").exists() {
         GAME.store(base, std::sync::atomic::Ordering::Relaxed);
         unsafe { AddVectoredExceptionHandler(1, on_fault) };
         log(&dir, "faults are written to vc2vi_faults.log");
     }
-    match listen(base) {
+    match unsafe { lead(base, DEADLY.0, DEADLY.1, deadly as *const () as usize, &DEADLY_ON) } {
+        Ok(()) => log(&dir, "the border of the map does not kill"),
+        Err(e) => log(&dir, &format!("the border still kills: {e}")),
+    }
+    match unsafe { lead(base, SET_HEALTH.0, SET_HEALTH.1, set_health as *const () as usize, &WAY_ON) } {
         Ok(()) => {
             log(&dir, "a death will not be slowed down");
             std::thread::spawn(move || keep_time(base));
@@ -635,6 +739,15 @@ fn run() {
     }
     // The grid can be made again (new session), so keep looking; a pass is a few hundred reads.
     loop {
+        if LEFT_OUT.load(Relaxed) != left_out {
+            left_out = LEFT_OUT.load(Relaxed);
+            log(&dir, &format!("our own level: {left_out} of {} packages left out", ASKED.load(Relaxed)));
+            if let Ok(l) = PACKAGES.lock().map(|l| l.join("\n")) {
+                if !l.is_empty() {
+                    let _ = std::fs::write(dir.join("vc2vi_packages.txt"), l);
+                }
+            }
+        }
         if let Some(n) = apply(base, &cells).filter(|n| *n > 0) {
             log(&dir, &format!("{n} layer cell(s) given their file"));
         }
@@ -656,7 +769,12 @@ fn run() {
                 if n > 0 {
                     log(&dir, &format!("{n} scenery map(s) given their size"));
                 }
-                let n = if CULL && loose(base, s[0]) == Some(true) { apply_cull(base, s) } else { 0 };
+                let ours = loose(base, s[0]) == Some(true);
+                let n = if ours { alone(base, s, &mut kept) } else { 0 };
+                if n > 50 || n < 0 {
+                    log(&dir, &if n > 0 { format!("only our map: {n} stock maps are not loaded") } else { format!("{} stock maps are back", -n) });
+                }
+                let n = if CULL && ours && kept.is_empty() { apply_cull(base, s) } else { 0 };
                 if n > 0 && culls < 8 {
                     culls += 1; // the game puts some back now and then: no need to tell every time
                     log(&dir, &format!("{n} stock map(s) kept out of the ported area"));

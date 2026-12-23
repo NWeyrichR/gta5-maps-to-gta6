@@ -97,7 +97,8 @@ def main():
     tx, ty, out = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
     size, mesh = int(os.environ.get('SIZE', 200)), os.environ.get('MESH', f'D:/SANDY/extract/hd?/tiles/{tx}_{ty}.txt')
     big = float(os.environ.get('MIN_AREA', 0))  # far versions: only the big triangles (terrain, roads, walls), ground materials whole
-    mats, _ = nb.read_tile(mesh, tx * size, ty * size, size, 101.0)
+    import area; up_by = area.bases().get((tx, ty), 0.0) if size == 200 else 0.0   # as ny_build.py
+    mats, _ = nb.read_tile(mesh, tx * size, ty * size, size, 101.0 + up_by)
     ids, verts, tris, up, bush = {}, [], [], 0, []; area = {}
     for (dif, nrm, cut), (vs, ts) in mats.items():
         if nrm.startswith('T:') or any(k in dif.lower() for k in FENCE) or 'grass' in dif.lower() and not cut: pass  # terrain is always solid, and so are wire fences

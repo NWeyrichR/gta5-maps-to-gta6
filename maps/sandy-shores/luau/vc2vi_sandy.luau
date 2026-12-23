@@ -25,9 +25,9 @@ local function in_area(x, y) return x > 1300 and x < 5600 and y > 3200 and y < 8
 -- made by a script has it. So close to the player every piece is there twice: the map file's is seen, ours is hidden and carries.
 -- Both share one model in memory. Full tiles close by, simple tiles further out for whoever drives fast.
 local WANT, DROP = { 120.0, 450.0, 450.0 }, { 220.0, 600.0, 600.0 } -- metres from the edge of the piece: full, simple, surroundings
-local BIRTH, ORIGIN = 200.0, 73.0 -- objects are born loose and fall: far below, then they are pinned in place
+local BIRTH = 200.0 -- objects are born loose and fall: far below, then they are pinned in place
 local pieces, busy = {}, {}
-for _, r in ipairs(require("vc2vi_solid")) do table.insert(pieces, { name = r[1], x = r[2], y = r[3], half = r[4], kind = r[5], hash = vise.mm3_64(r[1]) }) end
+for _, r in ipairs(require("vc2vi_solid")) do table.insert(pieces, { name = r[1], x = r[2], y = r[3], z = r[4], half = r[5], kind = r[6], hash = vise.mm3_64(r[1]) }) end
 local function away(p, x, y) return math.sqrt(math.max(math.abs(p.x - x) - p.half, 0) ^ 2 + math.max(math.abs(p.y - y) - p.half, 0) ^ 2) end
 local go = 0
 local function solid(x, y) -- does the ground under this point carry? The best version of it has to be pinned for a moment first.
@@ -47,13 +47,13 @@ local function let_go(p)
     p.h, p.state = nil, nil
 end
 local function pin(p)
-    local ok, got = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", p.x, p.y, ORIGIN - BIRTH, 900.0, p.hash, 0, false)
+    local ok, got = call("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", p.x, p.y, p.z - BIRTH, 900.0, p.hash, 0, false)
     if not ok or type(got) ~= "string" then return false end
     local _, there = call("ENTITY::DOES_ENTITY_EXIST", "h->b", got)
     if there ~= true then return false end
     call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", got, false)
     call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", got, true)
-    call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", got, p.x, p.y, ORIGIN, false, false, false, 0.0)
+    call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", got, p.x, p.y, p.z, false, false, false, 0.0)
     call("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", got, 0.0, 0.0, 0.0, 2, true)
     p.h, p.state, p.since = got, "up", go
     return true
@@ -68,7 +68,7 @@ vise.on_tick(function()
         if p.state == "load" then
             local _, ok = call("STREAMING::HAS_MODEL_LOADED", "u64->b", p.hash)
             if ok == true then
-                call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", p.hash, p.x, p.y, ORIGIN - BIRTH, false)
+                call("VISE::_CREATE_OBJECT", "u64,v3,b->i32", p.hash, p.x, p.y, p.z - BIRTH, false)
                 p.state, p.wait = "made", 0
             elseif p.wait % 60 == 0 then call("STREAMING::REQUEST_MODEL", "u64->", p.hash) end
         elseif pin(p) then table.remove(busy, i)
@@ -227,6 +227,7 @@ end)
 -- No camera of its own while you stand still, no slow motion when you die, no arrest.
 -- The plugin listens to an impossible health value (vc2vi_map, CALM DEATH); it never reaches the game.
 local IS_DEAD = 0x5C2B1002
+local ON_OUR_MAP = 0x5C2B1001 -- the plugin (ONLY OUR MAP) then loads nothing of Leonida
 local quiet = 0
 vise.on_tick(function()
     if not here then return end
@@ -243,6 +244,7 @@ vise.on_tick(function()
     elseif quiet % 30 == 0 then
         local _, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
         if x and x > -500 and x < 7500 and y > 2500 and y < 10500 then
+            call("ENTITY::SET_ENTITY_HEALTH", "h,i32,u64,u64,b,b->", me, ON_OUR_MAP, "0x0", "0x0", false, false)
             call("LAW::_SET_CAN_LAW_ARREST_PED", "h,b->", me, false)
         elseif quiet % 300 == 0 then
             call("LAW::_SET_CAN_LAW_ARREST_PED", "h,b->", me, true)

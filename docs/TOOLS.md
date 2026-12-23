@@ -87,6 +87,10 @@ These only read. The pause map plugin is what writes to memory.
 
 `make_lodlights.py`, `lodlight_check.py`, the other `lodlight_*.py`, `ipl_state.py` and `namefor/`: see [LIGHTS.md](LIGHTS.md).
 
+- `find_callers.py rva...`: every call or jump to a function
+- `xref_state.py rva...`: code that refers to an address
+- `dis_strings.py rva before after`: disassembly with the strings it refers to
+
 ## 8. Old experiments
 
 Kept because they show how each answer was found: `make_test_zmap.py`, `make_test_ztyp.py`, `zdr_variants.py` (which packing the game takes), `v2vi_bisect.py` (why the mesh was invisible), `bits.py`, `only.py`, `grid9.py` (which piece vanishes), `fix_boxes.py` (order of the boxes), `stream_part.luau` (copy of the streaming code), `show_all.luau` (shows every piece).

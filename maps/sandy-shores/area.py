@@ -7,3 +7,8 @@ def lift(y):  # y in GTA VI -> metres added to GTA V's height - 30
 def place(x, y, z): return x + 2400, y + 150, z - 30 + lift(y + 150)   # GTA V -> GTA VI
 def tiles(): return {tuple(map(int, l.split())) for l in open('D:/SANDY/out/ny/tiles_core.txt') if l.strip()}
 def tile(x, y): return int((x + 800) // 200), int((y - 9350) // 200)    # playable tile of a point
+# The game measures how far a piece is from its origin, height included. On the mountains the origins lie at the height of the land, not at 73 m,
+# or the full version is never shown there. out/bases.txt: "x y metres above 73" of the tiles where that is not 0.
+def bases():
+    try: return {(int(a), int(b)): float(h) for a, b, h in (l.split() for l in open('D:/SANDY/out/bases.txt') if l.strip())}
+    except FileNotFoundError: return {}

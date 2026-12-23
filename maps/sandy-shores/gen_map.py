@@ -9,6 +9,7 @@ A child names its parent by its place in the parent's file (+0x5C). The stock pr
 import collections, glob, os, re, sys
 sys.path.insert(0, 'D:/SANDY/tools')
 from make_map import *
+import area
 R = 'D:/SANDY/out/'; NEAR, FARTHER, COARSE, DETAIL = 270.0, 1800.0, 14000.0, 190.0; Z = 73.0
 SLOTS = {'near': (0x004aadab000, 0x5a2a4dbd728be8dc), 'far': (0x004aadac000, 0xd3372bd3fc0eafd4), 'coarse': (0x004aadad000, 0xa697c6e4b050a4a9)}
 AREA = (1000.0, 2900.0, -300.0, 6200.0, 8900.0, 1500.0)   # box of what is in them
@@ -23,6 +24,7 @@ def parts(folder, kind):   # tile -> its files (a big tile has several: _b, _c .
     return d
 # +0x7F: which of the map's parents (0 = the only one, 255 = no parent); flag 4: part of a chain. As in 2989 stock maps; 255 with a parent crashes the game
 level = lambda lv, kids=0, dist=0.0, parent=-1: ((0x48, 'I', 0x180094 if parent >= 0 or kids else 0x180090), (0x5C, 'h', parent), (0x5E, 'h', -1), (0x64, 'f', dist), (0x68, 'I', kids), (0x7E, 'B', lv), (0x7F, 'B', 0 if parent >= 0 else 255))
+BASE = area.bases(); high = lambda t: (*at(*t)[:2], Z + BASE.get(t, 0.0))   # full tiles and small things: at the height of the land
 ent = lambda n, p, lod, put: dict(name=n, p=p, lod=lod, put=put)
 ss, sd = parts('ny/tiles', 'ss'), parts('ny/detail', 'sd'); sar = collections.defaultdict(lambda: collections.defaultdict(list)); size = {}
 for l in open(R + 'far/list.txt'):
@@ -38,13 +40,13 @@ for c, names in sorted(sar['sarc'].items()):
 for t, names in sorted(simple.items()):
     for i, n in enumerate(names):
         if i == 0: where[t] = len(far) + 1
-        c = cwhere.get(blk(t), -1); far.append(ent(n, at(*t), FARTHER if c > 0 else COARSE, level(1, len(ss.get(t, ())) if i == 0 else 0, NEAR, c)))
+        c = cwhere.get(blk(t), -1); far.append(ent(n, high(t), FARTHER if c > 0 else COARSE, level(1, len(ss.get(t, ())) if i == 0 else 0, NEAR, c)))
 lone = 0
 for t, names in sorted(ss.items()):
     for n in names:
-        if t in where: near.append(ent(n, at(*t), NEAR, level(0, 0, 0.0, where[t])))
-        else: near.append(ent(n, at(*t), COARSE, level(5))); lone += 1   # no simple version: always there
-for t, names in sorted(sd.items()): near += [ent(n, at(*t), DETAIL, level(5)) for n in names]
+        if t in where: near.append(ent(n, high(t), NEAR, level(0, 0, 0.0, where[t])))
+        else: near.append(ent(n, high(t), COARSE, level(5))); lone += 1   # no simple version: always there
+for t, names in sorted(sd.items()): near += [ent(n, high(t), DETAIL, level(5)) for n in names]
 for t, names in sorted(sar['saro'].items()): near += [ent(n, at(*t, 800), COARSE, level(5)) for n in names]
 key = {int(l.split(' ', 1)[0], 16): l.rstrip('\n').split(' ', 1)[1] for l in open(R + 'map_names.txt') if l.strip()}; os.makedirs(R + 'maps', exist_ok=True)
 for k, E in (('near', near), ('far', far), ('coarse', coarse)):
@@ -53,6 +55,6 @@ for k, E in (('near', near), ('far', far), ('coarse', coarse)):
 print('tiles', len(ss), 'without a simple version', lone, 'detail', len(sd), 'simple', len(simple), 'blocks', len(cwhere))
 # What carries the player: the game gives scenery from a map file no physics, so the main script puts the same piece there once more, unseen, close to the player.
 solid = lambda folder, n: os.path.exists(f'{R}{folder}/bounds/{n}.zbn')
-rows = [(n, at(*t), 100, 1) for t, v in sorted(ss.items()) for n in v if solid('ny', n)] + [(n, at(*t), 100, 2) for t, v in sorted(simple.items()) for n in v if solid('far', n)]
+rows = [(n, high(t), 100, 1) for t, v in sorted(ss.items()) for n in v if solid('ny', n)] + [(n, high(t), 100, 2) for t, v in sorted(simple.items()) for n in v if solid('far', n)]
 rows += [(n, at(*t, 800), 400, 3) for t, v in sorted(sar['saro'].items()) for n in v if solid('far', n)]
-open(R + 'phase1/lib/vc2vi_solid.luau', 'w', newline='\n').write('return { -- name, x, y, half size, 1 full tile 2 simple tile 3 surroundings\n' + ''.join(f'{{"{n}",{q[0]:.0f},{q[1]:.0f},{h},{k}}},\n' for n, q, h, k in rows) + '}\n'); print('solid pieces', len(rows))
+open(R + 'phase1/lib/vc2vi_solid.luau', 'w', newline='\n').write('return { -- name, x, y, height, half size, 1 full tile 2 simple tile 3 surroundings\n' + ''.join(f'{{"{n}",{q[0]:.0f},{q[1]:.0f},{q[2]:.0f},{h},{k}}},\n' for n, q, h, k in rows) + '}\n'); print('solid pieces', len(rows))

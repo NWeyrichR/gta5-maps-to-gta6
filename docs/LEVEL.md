@@ -1,0 +1,62 @@
+# Starting GTA VI without its own map
+
+In GTA V a total conversion replaces the *level*: the list of files the game loads as its world. GTA VI still works this way. This page says how the level is put together and how the plugin takes Leonida out of it. Addresses are for game version 1.0.2.1, relative to the start of the image.
+
+## 1. What a level is
+
+| What | Where |
+|---|---|
+| Table of levels | pointer `0x9EDDC88`, u16 count `0x9EDDC90`, 0xC0 bytes each |
+| Current level (counted from 1) | `0x694A02C`, set by `0x5EBED40` |
+| Level to start with | `0x6842894` |
+| Load level N | `0x5A889F0`, then `0x1D0CA90` with the path of its file |
+
+The table has **one** entry in the retail game:
+
+| Field | Value |
+|---|---|
+| +0x10 | `commoncrc:\data\levels\americas\americas`, the file with the list |
+| +0x30 | `common_non_final:\levels\americas\americas.meta` |
+| +0x40 | `Americas World`, the name to show |
+| +0x50 | `americas`, the short name |
+| +0x74 | box of the world: -13312, -9728, -302 to 5120, 11264, 404 |
+
+We found no command or native that picks another level. A second entry would need every file a level has, so we did not write one: we change what the only level loads.
+
+## 2. The list
+
+The loader (`0x2746960`, `0x27439E0`) reads `.zmt`, `.meta` and also plain `.xml`. It registers the files in the data file manager: pointer at `0xABCD238`, count at +0, array at +8, 0xC0 bytes each, path at +0, type at +0x90 (0 = package).
+
+World and game are in separate packages:
+
+| Packages | Content |
+|---|---|
+| `levels/americas/map/terrain/` | ground and buildings by square of the grid |
+| `levels/americas/map/environment/island_01/` | the towns |
+| `levels/americas/map/environment/sea_01/`, `water/` | the sea and its floor, rivers |
+| `levels/americas/interiors/` | interiors |
+| `levels/americas/vehicles/`, `packs/`, `data/` | vehicles, people, weapons, scripts |
+
+## 3. Leaving packages out
+
+For every file of a list the loader calls `0x53525C0(path)` and drops the file if the answer is 0. The plugin puts itself in front of that function. `plugins/vc2vi_level.txt` holds the pieces of a path to refuse, one per line; `!` in front keeps a file all the same:
+
+```
+levels/americas/map/terrain/
+levels/americas/map/environment/island_01/
+!fh_shl_metadata.rpf
+```
+
+The exception is needed because VISE takes a `.zmap` only in place of a stock one, and three of the files we replace are in that package. With it missing the game starts, the ground carries, and only the sea is drawn.
+
+With `vc2vi_debug.txt` in the same folder the plugin also writes `vc2vi_packages.txt`: every file asked for, `+` kept and `-` left out. To find the package of a stock map, compare the archive number in the `rpfHandle` lines of `vise.log` (upper 16 bits) with the order of that list. The two differ by a fixed number (82 for us).
+
+The hook has to be in before the list is read, so the plugin looks for the game every 5 ms when the file is there.
+
+## 4. Result
+
+- 2,271 of 9,962 files are left out. The game passes the loading screen and our map comes up as usual.
+- Video memory by the trailer: 5.8 GB. The runs with Leonida's packages gave 6.0 to 6.1 GB there.
+- To go back, delete `vc2vi_level.txt`.
+
+**Not checked:** story missions, which expect Leonida; the pause map; long sessions. The player is still created at the place in the save game before our script moves them.
