@@ -45,6 +45,13 @@ DOOR = re.compile(r"v_ilev_.*door")
 BAD = re.compile(r"NaN|Inf|\d{7}|E\+").search  # numbers GTA V itself has wrong
 
 
+# A tile is built twice: PART=base (land, buildings, trees: seen from afar) and PART=detail (small things and the inside of shops: loaded only close by)
+PART = os.environ.get("PART")
+SMALL = set(open("D:/SANDY/out/detail_models.txt").read().split()) if PART else set()
+def is_detail(e):  # e: name [int] map
+    return "tunnel" not in e[-1] if e[2] == "int" else e[1].lower() in SMALL
+
+
 def lines_of(path):
     """lines of a tile; a path with ? is a tile whose parts lie in several folders"""
     import glob
@@ -116,7 +123,7 @@ def read_tile(path, x0, y0, size, zbase=0.0):
         elif p[0] == "e":
             flush()
             block, mat = [], None
-            open_door = DOOR.match(p[1].lower())  # nothing here can swing: the shops' doors are left out, so that one can go in
+            open_door = DOOR.match(p[1].lower()) or PART and is_detail(p) != (PART == "detail")  # nothing here can swing: the shops' doors are left out, so that one can go in
     flush()
     return {k: v for k, v in mats.items() if v[1]}, (cx, cy)
 
@@ -710,7 +717,8 @@ def load_texture(tdir, name, limit):
             cache.parent.mkdir(exist_ok=True)
             tmp = cache.with_suffix(f".{os.getpid()}")
             tmp.write_bytes(data)
-            os.replace(tmp, cache)
+            try: os.replace(tmp, cache)
+            except PermissionError: os.path.exists(cache) or sys.exit("texture cache")  # another tile is writing or reading the same one
         fmt = 77
     return w, h, levels, fmt, data
 

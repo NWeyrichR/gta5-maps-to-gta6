@@ -30,7 +30,8 @@ def lamps(path):
 def pack(version, sysb):
     """The game inflates every loose resource (one raw deflate stream), while VISE refuses a map file smaller than its pages:
     a stored deflate stream (level 0) suits both. Stock map files are version 3 (read from the mounted archives), not 0x7A."""
-    sysb += bytes(-len(sysb) % 16); c = zlib.compressobj(0, zlib.DEFLATED, -15)
+    # The game allocates the whole 64 KB steps and the rest apart: a list that runs across both is torn. So bigger files have no rest, like many stock ones.
+    sysb += bytes(-len(sysb) % (0x10000 if len(sysb) > 0x10000 else 16)); c = zlib.compressobj(0, zlib.DEFLATED, -15)
     return b"RSC8" + struct.pack("<III", version, zdr.page_flags(len(sysb)) | version >> 4, version & 15) + c.compress(sysb) + c.flush()
 
 
@@ -170,31 +171,40 @@ def ours(l, i, gain):
             "inner": 0, "outer": 120, "tan": octa(n), "planes": cut, "fade": 255}
 
 
-def indoor(path):
-    """the bank's own lamps, from the script's list: x y z r g b range intensity, already in GTA VI coordinates"""
-    s = open(path, encoding="cp1252").read(); i = s.index("local INSIDE = {"); out = []
-    for m in re.findall(r"{ ([^{}]+) }", s[i:s.index("\n}", i)]):
-        x, y, z, r, g, b, reach, power = map(float, m.split(","))
-        out.append(dict(name="bank", p=(x, y, z), d=(0.0, 0.0, -1.0), c=(int(r), int(g), int(b)), i=power, r=reach, rest=["", "Point", "0", "0"], scale=INDOOR))
+def indoor(path="D:/SANDY/extract/int/lights.txt"):
+    """lamps of rooms and tunnels: always on; without fairy lights and red alarm beams"""
+    out = []
+    for l in open(path):
+        q = l.split(); r, g, b = map(int, q[7:10]); x, y, z = map(float, q[1:4])
+        if float(q[11]) < .5 or (g < 20 and b < 20) or q[0].startswith("prop_cs"): continue
+        out.append(dict(name="indoor", p=(CX + x - 5300, 4250 + y + 5100, z - 28), d=(0.0, 0.0, -1.0), c=(r, g, b), i=float(q[10]), r=float(q[11]), rest=["", "Point", "0", "0"], scale=INDOOR))
     return out
 
 
-def near_table(mine, path="D:/SANDY/out/phase1/vc2vi_sandy.luau"):
+def near_table(mine, inside, lib="D:/SANDY/out/phase1/lib"):
     """The game leaves out a distant lamp while the camera is within its range (a stock map has a real lamp there). The script draws an ordinary
-    light just then, so it needs the same lamps: x y z r g b range power, written into its CLOSE_LAMPS table."""
-    rows = "".join("    { %.2f, %.2f, %.2f, %d, %d, %d, %.2f, %.1f },\n" % (*l["p"], l["rgb"] & 255, l["rgb"] >> 8 & 255, l["rgb"] >> 16 & 255, l["range"], l["power"]) for l in mine)
-    b = open(path, "rb").read(); i = b.index(b"local CLOSE_LAMPS = {"); j = b.index(b"\n}", i); nl = b"\r\n" if b"\r\n" in b[:2000] else b"\n"
-    open(path, "wb").write(b[:i] + b"local CLOSE_LAMPS = {" + nl + rows.rstrip("\n").encode().replace(b"\n", nl) + b[j:].replace(b"\n}", nl + b"}", 1) if not b[:j].endswith(b"\r") else b[:i] + b"local CLOSE_LAMPS = {" + nl + rows.rstrip("\n").encode().replace(b"\n", nl) + nl + b[j + 1:])
+    light just then, so it needs the same lamps: x y z r g b range power, as modules of at most 200 KB; the last `inside` ones are indoors."""
+    rows = ["{%.2f,%.2f,%.2f,%d,%d,%d,%.2f,%.1f}," % (*l["p"], l["rgb"] & 255, l["rgb"] >> 8 & 255, l["rgb"] >> 16 & 255, l["range"], l["power"]) for l in mine]; parts, size = [[]], 0
+    for r in rows:
+        if size + len(r) > 200000: parts.append([]); size = 0
+        parts[-1].append(r); size += len(r) + 1
+    os.makedirs(lib, exist_ok=True)
+    for f in os.listdir(lib):
+        if f.startswith("vc2vi_data_"): os.remove(f"{lib}/{f}")
+    for k, q in enumerate(parts, 1): open(f"{lib}/vc2vi_data_lamps_{k}.luau", "w", newline="\n").write("return {\n" + "\n".join(q) + "\n}\n")
+    t = open("D:/SANDY/tools/luau/vc2vi_sandy.luau", encoding="utf-8").read(); assert "--LAMPS--" in t and "@INSIDE" in t
+    t = t.replace("@INSIDE", str(inside)).replace("--LAMPS--", "\n".join(f'for _, l in ipairs(require("vc2vi_data_lamps_{k}")) do table.insert(CLOSE_LAMPS, l) end' for k in range(1, len(parts) + 1)))
+    open("D:/SANDY/out/phase1/vc2vi_sandy.luau", "w", encoding="utf-8", newline="\n").write(t); print(len(rows), "lamps,", inside, "indoors,", len(parts), "modules, script", len(t))
 
 
 def main():
     f = open("C:/Users/nic/Documents/GTAVI/levels.rpf", "rb"); out = Path(sys.argv[3]); out.mkdir(parents=True, exist_ok=True)
     sd, sl = (inflate_at(f, int(a, 16) + 16)[0] for a in sys.argv[1:3]); gain = float(os.environ.get("GAIN", 80))
-    mine = [ours(l, i, gain) for i, l in enumerate(lamps(os.environ.get("LAMPS", "D:/SANDY/extract/hd/lights.txt")) + indoor("D:/SANDY/out/phase1/vc2vi_sandy.luau"))]; stock = stock_lights(Meta(sd), Meta(sl))
+    I = indoor(); mine = [ours(l, i, gain) for i, l in enumerate(lamps(os.environ.get("LAMPS", "D:/SANDY/extract/hd/lights.txt")) + I)]; stock = stock_lights(Meta(sd), Meta(sl))
     n = struct.unpack_from("<H", root_of(Meta(sl)), 1088 + 8)[0]
     for l in mine:
         if l["planes"]: l["planes"] = n + l["planes"] - 1 | n + l["planes"] << 16  # first plane, one past the last
-    near_table(mine)
+    near_table(mine, len(I))
     G = clusters(stock) + clusters(mine); L = [l for g in G for l in g]
     for s, tab, base, boxes, grow in ((sd, DIST, 656, 192, 10000.0), (sl, LOD, 496, 112, 3500.0)):
         key = struct.unpack_from("<Q", root_of(Meta(s)), 16)[0]; d = write(s, L, G, tab, base, boxes, grow); Meta(d)

@@ -3,6 +3,8 @@
 The second map. It uses the formats and the method of North Yankton (see [How it works](HOW-IT-WORKS.md)); this page only holds what was new.
 Its tools are in `maps/sandy-shores`; every tool there that shares its name with one in `tools` is the same tool, adapted.
 
+Since then the map reaches Paleto Bay and is loaded by the game itself: see [The map as GTA VI's own map files](NATIVE-MAP.md).
+
 ## Where it is
 
 GTA VI position = GTA V position + (2400, 150, -30). The playable part is x 2000 to 5000, y 3350 to 5350 (150 tiles of 200 m); the scenery round it is simple.

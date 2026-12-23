@@ -11,7 +11,7 @@ It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 | Map | State |
 |---|---|
 | North Yankton | works, as an island at sea; details below |
-| [Sandy Shores and the Alamo Sea](docs/SANDY-SHORES.md) | works: town, lake with GTA VI's own water, Grapeseed, interiors, lights, traffic, pause map |
+| [Sandy Shores and the Alamo Sea](docs/SANDY-SHORES.md) | works: town, lake, Grapeseed, Mount Chiliad and Paleto Bay as [the game's own map files](docs/NATIVE-MAP.md), lights, traffic, pause map, challenges; open: the border that kills far out |
 
 The guides in `docs` use North Yankton as the worked example.
 

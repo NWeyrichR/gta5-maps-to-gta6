@@ -82,9 +82,25 @@ Fill in +0x80 only if the collision exists, or the game waits for it forever (re
 
 ### Placement (CEntityDef, read)
 
-+0x10 inverse rotation, +0x20 GUID, +0x38 position, +0x44 archetype, +0x48 flags, +0x54/+0x58 scale, +0x60 distance, +0x7E level of detail.
+| Offset | Field |
+|---|---|
+| +0x08 | GUID (u64) |
+| +0x10 | inverse rotation |
+| +0x20 | **64-bit name of the model** (mm3_64). An earlier version of this page called it the GUID: that mistake is why our first map files showed nothing |
+| +0x38 | position |
+| +0x44 | joaat of the model |
+| +0x48 | flags |
+| +0x54 / +0x58 | scale |
+| +0x5C | i16: place of the parent in the **parent map** (-1 = none) |
+| +0x60 | view distance (-1 = the archetype's) |
+| +0x64 | distance at which the children take over |
+| +0x68 | number of children |
+| +0x7E | level: 0 full, 1 and 2 simpler, 5 stands alone |
+| +0x7F | 0 with a parent, 255 without (255 on a child crashes the game) |
 
-**A new `.zmap` never shows up.** VISE 0.9.5 skips new map files, and the game only asks for maps from a precomputed grid (60, 512 and 1024 m). That is why a script creates the pieces. A stock map can be replaced: the light files are done that way.
+Map file (CMapData): +0x08 joaat of the name, +0x10 64-bit name, +0x28 64-bit name of the parent map, +0x68 joaat of the parent map, +0x80 flags (1 = only loads on request), +0x84 content, +0x90/+0xA0 streaming box, +0xB0/+0xC0 box of the entities, +0xD0 entity list.
+
+**A new `.zmap` never shows up.** VISE 0.9.5 skips new map files. A stock map can be replaced, though: the light files are done that way, and since Paleto Bay the whole map is. See [The map as GTA VI's own map files](NATIVE-MAP.md).
 
 ### Page header (read in stock maps)
 
@@ -96,7 +112,7 @@ Fill in +0x80 only if the collision exists, or the game waits for it forever (re
 | +0x4C | number of blocks, one per type |
 | **+0x4E** | **4 KB pages kept in memory after loading; 0 keeps all** |
 
-A reference is `offset << 20 | block number`. Resource version of stock maps: 3.
+A reference is `offset << 20 | block number`. Resource version of stock maps: 3. Order in the file: header, data, block list, type tables. Above 64 KB the size must be a multiple of 64 KB.
 
 ### Distant lights (`CMapData`)
 

@@ -1,7 +1,6 @@
 """ground.py: height of the drawn ground (snow included, trees and other cut-outs not) of the island at many points at once, in VI coordinates"""
 import collections
 from pathlib import Path
-E = Path('D:/SANDY/extract/all/tiles')
 def heights(pts, base, up=3.0, down=3.0):
     """pts: [(x, y)], base: expected height of each -> highest upward surface between base-down and base+up, or None"""
     cell, by = collections.defaultdict(list), collections.defaultdict(list)

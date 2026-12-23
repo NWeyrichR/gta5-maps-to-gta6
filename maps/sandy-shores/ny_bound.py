@@ -139,6 +139,6 @@ def main():
             parts[-1][1].append(tuple(r[i] for i in x))
     data = zdr.rsc8_loose(47, write(parts), b''); raw = zlib.decompress(data[16:], -15); z = zlib.compressobj(0, zlib.DEFLATED, -15)
     data = data[:16] + z.compress(raw) + z.flush()  # stored: vise-vfs wants the file at least as long as its pages
-    open(out, 'wb').write(data)
+    open(out + '.tmp', 'wb').write(data); os.replace(out + '.tmp', out)  # an interrupted run leaves no half file
     print(f'{tx},{ty}: {len(tris)} tris, {len(parts)} children, winding {up:+d}, {len(data) / 1024:.0f} KiB')
 if __name__ == '__main__': main()

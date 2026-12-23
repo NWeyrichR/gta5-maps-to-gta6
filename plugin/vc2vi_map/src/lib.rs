@@ -11,6 +11,7 @@
 //! (stock labels first), so the names are drawn, scaled and faded exactly like the stock ones.
 //! Distant lights: our lamps live in a stock pair of light maps (tools/make_lodlights.py). The game streams and culls a map by
 //! the box in its own table, not by the one in the file, so the two boxes are stretched here until they hold the island.
+//! A death runs in slow motion in the game; while our script says the player is dead, the time scales are held at 1 (see CALM DEATH).
 //! Only cells without a file are written. Plain ASI for build 1.0.2.1 (checked by PE timestamp); log: vc2vi_map.log.
 use std::ffi::c_void;
 use std::fs::OpenOptions;
@@ -40,7 +41,49 @@ struct MemInfo {
 extern "system" {
     fn VirtualQuery(addr: *const c_void, info: *mut MemInfo, len: usize) -> usize;
     fn GetModuleFileNameW(module: *mut c_void, buf: *mut u16, len: u32) -> u32;
+    fn AddVectoredExceptionHandler(first: u32, handler: extern "system" fn(*const Exception) -> i32) -> *mut c_void;
+    fn VirtualAlloc(at: usize, size: usize, kind: u32, protect: u32) -> usize;
+    fn VirtualProtect(at: usize, size: usize, protect: u32, old: *mut u32) -> i32;
+    fn FlushInstructionCache(process: isize, at: usize, size: usize) -> i32;
+    fn GetTickCount64() -> u64;
     fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut c_void) -> i32;
+}
+
+// ---- Debugging: with a file vc2vi_debug.txt beside the plugin, faults are written to vc2vi_faults.log (nothing is handled or hidden) ----
+#[repr(C)]
+struct Exception {
+    record: *const u32,
+    context: *const u8,
+}
+static GAME: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static FAULTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+extern "system" fn on_fault(e: *const Exception) -> i32 {
+    use std::sync::atomic::Ordering::Relaxed;
+    unsafe {
+        let code = *(*e).record;
+        if code < 0xC000_0000 || code == 0xE06D_7363 || FAULTS.fetch_add(1, Relaxed) > 300 {
+            return 0;
+        }
+        let q = |o: usize| ((*e).context.add(o) as *const usize).read_unaligned();
+        let base = GAME.load(Relaxed);
+        let name = |v: usize| if base != 0 && v > base && v < base + 0x1000_0000 { format!("game+{:x}", v - base) } else { format!("{v:x}") };
+        let address = ((*e).record as *const usize).add(5).read_unaligned();
+        let mut t = format!("{code:x} at {} address {address:x}", name(q(0xF8)));
+        for (n, o) in [("rax", 0x78), ("rcx", 0x80), ("rdx", 0x88), ("rbx", 0x90), ("rsi", 0xA8), ("rdi", 0xB0), ("r8", 0xB8), ("r9", 0xC0), ("r10", 0xC8), ("r12", 0xD8), ("r14", 0xE8), ("r15", 0xF0)] {
+            t += &format!(" {n}={}", name(q(o)));
+        }
+        t += " stack";
+        let sp = q(0x98);
+        for k in 0..160 {
+            if let Some(v) = get::<usize>(sp + 8 * k).filter(|v| base != 0 && *v > base && *v < base + 0x1000_0000) {
+                t += &format!(" {:x}", v - base);
+            }
+        }
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(here().join("vc2vi_faults.log")) {
+            let _ = writeln!(f, "{t}");
+        }
+    }
+    0
 }
 
 const MEM_COMMIT: u32 = 0x1000;
@@ -353,14 +396,26 @@ fn apply_labels(base: usize, names: &[Name], mine: &mut usize) -> Option<usize> 
 
 const MAP_STORE: usize = 0xA02_4230; // CMapDataStore: +8 first streaming index; the boxes start at +0xC8
 const HANDLES: usize = 0xABC_C598; // streaming index -> file handle (below 0x10000: a loose file)
-const LIGHT_MAPS: [usize; 2] = [53228, 53816]; // slots of the stock pair we replace: distant lights, light on the ground
-const STOCK_BOX: [i16; 6] = [0, 5514, 0, 5692, 0, 41]; // x y z: offset from the centre, half size
-const LIGHT_AREA: [[f32; 2]; 3] = [[-8824.0, 5600.0], [-8354.0, 5600.0], [-60.0, 260.0]]; // stock lamps and North Yankton
+/// Slots of the stock maps we replace, with their stock box (x y z: offset from the centre, half size): distant lights, light on the ground,
+/// and the two that hold our pieces as entities (tools/make_map.py).
+const OUR_MAPS: [(usize, [i16; 6]); 2] = [
+    (53228, [0, 5514, 0, 5692, 0, 41]),
+    (53816, [0, 5514, 0, 5692, 0, 41]),
+];
+// Our own scenery (tools/gen_map.py), found by 64-bit name: near, far and coarse level of detail. They only load when a script asks.
+const ENTRIES: usize = 0x38; // store: records of 0x30 bytes, +0x18 = 64-bit name
+const SCENERY: [u64; 3] = [0x5a2a4dbd728be8dc, 0xd3372bd3fc0eafd4, 0xa697c6e4b050a4a9];
+const SCENERY_CENTRE: [f32; 3] = [3400.0, 5900.0, 0.0]; // the maps load by distance from here ...
+const SCENERY_REACH: f32 = 6800.0; // ... up to this many metres: not in the city
+const SCENERY_HALF: [i16; 3] = [9000, 9000, 6000]; // half size of the box the camera must be in
+const ON_REQUEST_COLUMN: usize = 0x18; // boxes: one u16 per map, 0x80 = left out of the search by distance
+const ON_REQUEST: u32 = 0x100; // record +0x24: the map only loads when a script asks; without it, by distance like most others
+const LIGHT_AREA: [[f32; 2]; 3] = [[-8824.0, 5600.0], [-8354.0, 7800.0], [-60.0, 860.0]]; // stock lamps and the ported maps, up to Paleto Bay
 const LIGHT_REACH: f32 = 13500.0; // metres from the centre; stock 17973 and 11473
 
-/// Stretches the boxes of our two light maps. Writes only while the map comes from a loose file and the box is the stock one.
+/// Stretches the boxes of our maps. Writes only while the map comes from a loose file and the box is the stock one.
 fn apply_light_boxes(base: usize) -> usize {
-    let one = |slot: usize| -> Option<()> {
+    let one = |slot: usize, stock: [i16; 6]| -> Option<()> {
         let store = base + MAP_STORE;
         let first = get::<u32>(store + 8)? as usize;
         let handle = get::<u32>(ptr(base + HANDLES)? + 4 * (first + slot))?;
@@ -368,7 +423,7 @@ fn apply_light_boxes(base: usize) -> usize {
             return None;
         }
         let at = ptr(store + 0xC8 + 0x40)? + 12 * slot;
-        if get::<[i16; 6]>(at)? != STOCK_BOX || !writable(at, 12) {
+        if get::<[i16; 6]>(at)? != stock || !writable(at, 12) {
             return None;
         }
         let mut new = [0i16; 6];
@@ -389,7 +444,167 @@ fn apply_light_boxes(base: usize) -> usize {
         }
         Some(())
     };
-    LIGHT_MAPS.iter().filter(|s| one(**s).is_some()).count()
+    OUR_MAPS.iter().filter(|(slot, stock)| one(*slot, *stock).is_some()).count()
+}
+
+fn find_scenery(base: usize) -> Option<[usize; 3]> {
+    let store = base + MAP_STORE;
+    let count = get::<u32>(store + SLOT_COUNT)? as usize;
+    let entries = ptr(store + ENTRIES)?;
+    if !(1000..400_000).contains(&count) || !readable(entries, 0x30 * count) {
+        return None;
+    }
+    let mut found = [usize::MAX; 3];
+    for slot in 0..count {
+        let name = unsafe { ((entries + 0x30 * slot + 0x18) as *const u64).read_unaligned() };
+        if let Some(k) = SCENERY.iter().position(|n| *n == name) {
+            found[k] = slot;
+        }
+    }
+    found.iter().all(|s| *s != usize::MAX).then_some(found)
+}
+
+/// Is this map one of ours: does it come from a loose file?
+fn loose(base: usize, slot: usize) -> Option<bool> {
+    let first = get::<u32>(base + MAP_STORE + 8)? as usize;
+    let handle = get::<u32>(ptr(base + HANDLES)? + 4 * (first + slot))?;
+    Some(handle != 0 && handle < 0x1_0000)
+}
+
+/// The store keeps the box and distance of the stock file: gives our maps theirs. Only while the map comes from a loose file.
+fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
+    let one = |slot: usize| -> Option<()> {
+        let store = base + MAP_STORE;
+        if !loose(base, slot)? {
+            return None;
+        }
+        let new = [0, SCENERY_HALF[0], 0, SCENERY_HALF[1], 0, SCENERY_HALF[2]];
+        let at = ptr(store + 0xC8 + 0x40)? + 12 * slot;
+        let reach = ptr(store + 0xC8 + 0x80)? + 4 * slot; // squared
+        let flags = ptr(store + ENTRIES)? + 0x30 * slot + 0x24;
+        let search = ptr(store + 0xC8 + ON_REQUEST_COLUMN)? + 2 * slot;
+        let mark = get::<u16>(search)?;
+        let mut centre = [0usize; 3];
+        for k in 0..3 {
+            centre[k] = ptr(store + 0xC8 + 0x50 + 0x10 * k)? + 4 * slot;
+        }
+        let want = SCENERY_REACH * SCENERY_REACH;
+        let f = get::<u32>(flags)?;
+        if get::<[i16; 6]>(at)? == new && get::<f32>(reach)? == want && f & ON_REQUEST == 0 && mark & 0x80 == 0 {
+            return None;
+        }
+        if !writable(at, 12) || !writable(reach, 4) || !writable(flags, 4) || !writable(search, 2) || centre.iter().any(|p| !writable(*p, 4)) {
+            return None;
+        }
+        unsafe {
+            for k in 0..3 {
+                (centre[k] as *mut f32).write_unaligned(SCENERY_CENTRE[k]);
+            }
+            (at as *mut [i16; 6]).write_unaligned(new);
+            (reach as *mut f32).write_unaligned(want);
+            (flags as *mut u32).write_unaligned(f & !ON_REQUEST);
+            (search as *mut u16).write_unaligned(mark & !0x80);
+        }
+        Some(())
+    };
+    slots.iter().filter(|s| one(**s).is_some()).count()
+}
+
+// ---- Leonida out of sight ----
+// The store holds, for every stock map file, the box of what is in it and the distance (squared, from the centre) up to which it is loaded.
+// The maps that reach the ported area are what shows Leonida from there: their distance is cut to where that area begins. For whoever is in
+// the city nothing changes; only pieces several kilometres away go.
+const CULL: bool = true;
+const SLOT_COUNT: usize = 0x9C; // store: number of map files
+const PORTED: [f32; 4] = [1100.0, 3100.0, 5700.0, 8600.0]; // x y x y
+fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
+    let store = base + MAP_STORE;
+    let Some(count) = get::<u32>(store + SLOT_COUNT).map(|n| n as usize).filter(|n| *n > 1000 && *n < 400_000) else { return 0 };
+    let column = |o: usize| ptr(store + 0xC8 + o).filter(|p| writable(*p, 4 * count));
+    let (Some(cx), Some(cy), Some(reach)) = (column(0x50), column(0x60), column(0x80)) else { return 0 };
+    let mut n = 0;
+    for slot in (0..count).filter(|s| OUR_MAPS.iter().all(|m| m.0 != *s) && !ours.contains(s)) {
+        let at = |p: usize| (p + 4 * slot) as *mut f32;
+        let (x, y, r2) = unsafe { (at(cx).read_unaligned(), at(cy).read_unaligned(), at(reach).read_unaligned()) };
+        let dx = (PORTED[0] - x).max(x - PORTED[2]).max(0.0);
+        let dy = (PORTED[1] - y).max(y - PORTED[3]).max(0.0);
+        let near2 = dx * dx + dy * dy; // to the closest point of the area; next to 0 = lies in it (sea bed): left alone
+        if r2.is_finite() && near2 > 100.0 && r2 > near2 {
+            unsafe { at(reach).write_unaligned((near2.sqrt() - 5.0).powi(2)) };
+            n += 1;
+        }
+    }
+    n
+}
+
+// ---- CALM DEATH: no slow motion ----
+// Our main script tells the plugin that the player is dead through a native the plugin sees anyway: SET_ENTITY_HEALTH with an
+// impossible value. That call never reaches the game; every other one goes on as if nothing were here.
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+const IS_DEAD: u32 = 0x5C2B_1002; // sent in every frame of a death
+const SET_HEALTH: (usize, &[u8]) = (0x3C1_3BE0, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x58]); // its handler and first instructions, none of which depends on its place
+const TIME_SCALES: usize = 0x6DD_88F0; // seven f32, the smallest rules: 0 = the death camera, 1 = scripts (SET_TIME_SCALE)
+static WAY_ON: AtomicUsize = AtomicUsize::new(0);
+static DEAD_AT: AtomicU64 = AtomicU64::new(0);
+unsafe extern "system" fn set_health(call: *const *const u64) {
+    if *(*call).add(2) as u32 == IS_DEAD {
+        DEAD_AT.store(GetTickCount64(), Relaxed);
+        return;
+    }
+    let go: extern "system" fn(*const *const u64) = std::mem::transmute(WAY_ON.load(Relaxed));
+    go(call)
+}
+fn listen(base: usize) -> Result<(), &'static str> {
+    unsafe {
+        let (at, first) = (base + SET_HEALTH.0, SET_HEALTH.1);
+        if (0..first.len()).any(|k| get::<u8>(at + k) != Some(first[k])) {
+            return Err("the handler looks different");
+        }
+        let mut page = 0; // within reach of a five-byte jump
+        for k in 1..0x700 {
+            page = VirtualAlloc((base & !0xFFFF) - k * 0x10_0000, 0x1000, 0x3000, 0x40);
+            if page != 0 {
+                break;
+            }
+        }
+        if page == 0 {
+            return Err("no room near the game");
+        }
+        let far = |at: usize, to: usize| {
+            (at as *mut [u8; 6]).write([0xFF, 0x25, 0, 0, 0, 0]); // jmp [rip+0]; address
+            ((at + 6) as *mut usize).write_unaligned(to);
+        };
+        far(page, set_health as *const () as usize);
+        std::ptr::copy_nonoverlapping(first.as_ptr(), (page + 0x20) as *mut u8, first.len());
+        far(page + 0x20 + first.len(), at + first.len());
+        WAY_ON.store(page + 0x20, Relaxed);
+        let mut word = get::<u64>(at).ok_or("unreadable")?.to_le_bytes();
+        word[0] = 0xE9;
+        word[1..5].copy_from_slice(&((page as i64 - at as i64 - 5) as i32).to_le_bytes());
+        let mut old = 0;
+        if VirtualProtect(at, 8, 0x40, &mut old) == 0 {
+            return Err("the handler cannot be written");
+        }
+        (*(at as *const AtomicU64)).store(u64::from_le_bytes(word), std::sync::atomic::Ordering::SeqCst); // 8 aligned bytes at once
+        VirtualProtect(at, 8, old, &mut old);
+        FlushInstructionCache(-1, at, 8);
+    }
+    Ok(())
+}
+fn keep_time(base: usize) {
+    loop {
+        let at = DEAD_AT.load(Relaxed);
+        let dead = at != 0 && unsafe { GetTickCount64() }.saturating_sub(at) < 15000; // the way back to life is slowed down as well
+        if dead {
+            for slot in 0..2 {
+                let at = base + TIME_SCALES + 4 * slot;
+                if get::<f32>(at).is_some_and(|v| v < 1.0) && writable(at, 4) {
+                    unsafe { (at as *mut f32).write(1.0) }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(if dead { 1 } else { 15 }));
+    }
 }
 
 fn run() {
@@ -397,6 +612,7 @@ fn run() {
     let cells = load_cells(&dir);
     let mut names = load_names(&dir);
     let mut labels = 0;
+    let (mut scenery, mut culls) = (None, 0);
     log(&dir, &format!("vc2vi_map: started, {} cell(s), {} name(s)", cells.len(), names.len()));
     let base = loop {
         if let Some(b) = find_game() {
@@ -405,6 +621,18 @@ fn run() {
         std::thread::sleep(std::time::Duration::from_secs(1));
     };
     log(&dir, &format!("game image at {base:#x}"));
+    if dir.join("vc2vi_debug.txt").exists() {
+        GAME.store(base, std::sync::atomic::Ordering::Relaxed);
+        unsafe { AddVectoredExceptionHandler(1, on_fault) };
+        log(&dir, "faults are written to vc2vi_faults.log");
+    }
+    match listen(base) {
+        Ok(()) => {
+            log(&dir, "a death will not be slowed down");
+            std::thread::spawn(move || keep_time(base));
+        }
+        Err(e) => log(&dir, &format!("slow motion of a death stays: {e}")),
+    }
     // The grid can be made again (new session), so keep looking; a pass is a few hundred reads.
     loop {
         if let Some(n) = apply(base, &cells).filter(|n| *n > 0) {
@@ -416,10 +644,27 @@ fn run() {
         }
         // The label list can only be reached while the map is open, so look often. The words come first: no label
         // without its text.
+        if scenery.is_none() {
+            scenery = find_scenery(base);
+            if let Some(s) = scenery {
+                log(&dir, &format!("our scenery is in slots {s:?}"));
+            }
+        }
         for _ in 0..20 {
+            if let Some(s) = &scenery {
+                let n = apply_scenery(base, s);
+                if n > 0 {
+                    log(&dir, &format!("{n} scenery map(s) given their size"));
+                }
+                let n = if CULL && loose(base, s[0]) == Some(true) { apply_cull(base, s) } else { 0 };
+                if n > 0 && culls < 8 {
+                    culls += 1; // the game puts some back now and then: no need to tell every time
+                    log(&dir, &format!("{n} stock map(s) kept out of the ported area"));
+                }
+            }
             let n = apply_light_boxes(base);
             if n > 0 {
-                log(&dir, &format!("{n} light map box(es) stretched over North Yankton"));
+                log(&dir, &format!("{n} light map box(es) stretched over the ported map"));
             }
             if texts.is_some() {
                 if let Some(n) = apply_labels(base, &names, &mut labels) {

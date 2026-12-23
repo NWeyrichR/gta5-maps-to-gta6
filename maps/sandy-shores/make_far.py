@@ -41,8 +41,7 @@ def emit(ent, blk, coarse):
         t = [vs[int(k)] for k in b.split()[1:4]]; x = sum(float(v[1]) for v in t) / 3; y = sum(float(v[2]) for v in t) / 3
         c = (math.floor(x / 200), math.floor(y / 200))
         if c in core:
-            if coarse: continue
-            k = ('l',) + c
+            k = ('c', c[0] // 4, c[1] // 4) if coarse else ('l',) + c   # c: a whole 800 m block of the playable area, seen from more than 2.5 km
         elif (max(X0 - x, x - X1, Y0 - y, y - Y1) > NEAR) != coarse: continue
         elif x >= WEST: k = ('o', math.floor(x / 800), math.floor(y / 800))
         else: continue
@@ -52,7 +51,7 @@ def emit(ent, blk, coarse):
         f = files[k]
         if f[1] is not blk: f[0].append((ent, blk, [])); f[1] = blk
         f[0][-1][2].append(b)
-        if c in core: spill(ent, blk, vs, [int(k) for k in b.split()[1:4]], c)
+        if c in core and not coarse: spill(ent, blk, vs, [int(k) for k in b.split()[1:4]], c)
 for src in ('lod0', 'lod1', 'lod2', 'lod3', 'slod0', 'slod1', 'slod2', 'slod3'):
     ent, blk, ok = '', [], True
     for l in open(R + f'extract/{src}/mesh.txt'):
@@ -72,4 +71,4 @@ with open(R + 'out/far/list.txt', 'w', newline='\n') as L:
         with open(R + f'out/far/{n}.txt', 'w') as f:
             for ent, blk, fs in parts: f.write(ent); f.writelines(x for x in blk if x[0] != 'f'); f.writelines(fs); tris += len(fs)
         L.write(f'{n} {a} {b} {200 if k == "l" else 800} {tris}\n')
-print({k: sum(1 for f in files if f[0] == k) for k in 'lo'})
+print({k: sum(1 for f in files if f[0] == k) for k in 'loc'})

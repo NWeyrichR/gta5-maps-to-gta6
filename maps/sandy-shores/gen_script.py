@@ -6,7 +6,7 @@ for f in glob.glob('D:/SANDY/out/ny/tiles/*.zdr'):
     n = os.path.basename(f)[:-4]; base, a, b = re.match(r'(vc2vi_ss_(\d+)_m(\d+))', n).groups()
     if base not in drop: rows.append((n, CX + (int(a) - 26) * 200, 4250.0 + (26 - int(b)) * 200))
 rows.sort(key=lambda r: ((r[1] - 4300) ** 2 + (r[2] - 3850) ** 2, r[0]))
-p = 'D:/SANDY/out/phase1/vc2vi_sandy.luau'; s = open(p, 'rb').read().decode('cp1252')
+p = 'D:/SANDY/out/sandy_full.luau'; s = open(p, 'rb').read().decode('cp1252')
 i = s.index('local TILES = {'); j = s.index('\n}', i) + 2
 def block(s, name, body):  # replaces (or adds before AUTO_NAME) one generated table
     new = f'local {name} = {{\n{body}}}\n'
@@ -14,6 +14,9 @@ def block(s, name, body):  # replaces (or adds before AUTO_NAME) one generated t
         a = s.index(f'local {name} = {{\n'); return s[:a] + new + s[s.index('\n}\n', a) + 3:]
     a = s.index('local AUTO_NAME'); return s[:a] + new + s[a:]
 s = s[:i] + 'local TILES = {\n' + ''.join(f'    {{ "{n}", {x:.1f}, {y:.1f} }},\n' for n, x, y in rows) + '}' + s[j:]
+det = [(n, *re.match(r'vc2vi_sd_(\d+)_m(\d+)', n).groups()) for n in (os.path.basename(f)[:-4] for f in glob.glob('D:/SANDY/out/ny/detail/*.zdr'))]
+det = sorted((n, CX + (int(a) - 26) * 200, 4250.0 + (26 - int(b)) * 200) for n, a, b in det if f'vc2vi_ss_{a}_m{b}' not in drop)
+s = block(s, 'DETAILS', ''.join(f'    {{ "{n}", {x:.1f}, {y:.1f} }},\n' for n, x, y in det)); print(len(det), 'detail')
 far = []
 for l in (open('D:/SANDY/out/far/list.txt') if os.path.exists('D:/SANDY/out/far/list.txt') else []):
     n, a, b, size, _ = l.split(); size = int(size); x = CX + (int(a) + .5) * size - 5300; y = 4250 + (int(b) + .5) * size + 5100

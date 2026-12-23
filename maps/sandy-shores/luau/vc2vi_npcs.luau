@@ -6,9 +6,9 @@
 -- one entry per road: { points every 4 m: x, y, z }, { ground every 4 m: left edge, left lane, right lane, right edge }
 -- (looking the way the points go). Written as differences from the row before, x and y in decimetres, heights in centimetres.
 local STEP = 4
-local ROADS = {
---ROADS--
-}
+local ROADS = {}
+for _, q in ipairs(require("vc2vi_roads_1")) do table.insert(ROADS, q) end
+for _, q in ipairs(require("vc2vi_roads_2")) do table.insert(ROADS, q) end
 local CARS, WALKERS = 9, 12
 local LANE, EDGE = 2.5, 4.6 -- metres from the middle of the road; it is flat up to 4.7, then the snow bank starts
 local CAR_SPEED = 13.0 -- m/s
@@ -751,7 +751,7 @@ vise.on_tick(function()
         end
     end
     if tick % 5 ~= 0 then return end
-    local here = on and px > 1900 and px < 5100 and py > 3250 and py < 5450 and pz > -3
+    local here = on and px > 1350 and px < 5100 and py > 3250 and py < 7700 and pz > -3
     if here and not busy and tick % 30 == 0 then begin(px, py) end
     -- one of them per pass
     local n = #list

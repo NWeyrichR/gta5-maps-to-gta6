@@ -4,7 +4,7 @@ cd /d/SANDY || exit 1; S=stream/vc2vi_ss; mkdir -p $S
 python - <<'P'
 import os, glob
 S = 'D:/SANDY/stream/vc2vi_ss/'; want = {}
-for g in ('out/ny/tiles/*.zdr', 'out/far/zdr/*.zdr', 'out/ny/vc2vi_ss_all*.ztyp', 'out/far/vc2vi_sar_all*.ztyp', 'out/maptile/minimap_*.zdd', 'out/lights/*.zmap'):
+for g in ('out/ny/tiles/*.zdr', 'out/ny/detail/*.zdr', 'out/far/zdr/*.zdr', 'out/ny/vc2vi_ss_all*.ztyp', 'out/ny/vc2vi_sd_all*.ztyp', 'out/far/vc2vi_sar_all*.ztyp', 'out/maptile/minimap_*.zdd', 'out/lights/*.zmap', 'out/maps/*.zmap'):
     for f in glob.glob('D:/SANDY/' + g): want[os.path.basename(f)] = f
 for n in os.listdir(S):
     if n not in want: os.remove(S + n)

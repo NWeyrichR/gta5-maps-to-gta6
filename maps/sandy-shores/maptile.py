@@ -9,7 +9,7 @@ Usage: maptile.py outdir [--swatch]"""
 import collections, math, pickle, re, struct, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent)); sys.path.insert(0, 'D:/VC2VI/pylib')
-import zdr
+import zdr, area
 ROOT = Path('D:/SANDY')
 SHADER = 0x6D657461 << 32 | 0x3D88F3F5  # "meta" mark (checked at load), joaat("minimap")
 SEA, BUILDING, ROAD, GROUND, TRACK = (bytes.fromhex(c) for c in ('28000028', '00050000', '0a23000a', '28050028', '14280014'))
@@ -34,11 +34,11 @@ def lake():
 def road_ribbons():
     """GTA V's road nodes as flat ribbons 9 m wide: cleaner on the map than the road models, and none is missing"""
     N, E = {}, set()
-    for l in open(ROOT / 'out/nodes.txt'):
+    for l in open(ROOT / 'out/nodes_all.txt'):
         q = l.split()
         if q[0] == 'n':
-            if int(q[7]) >> 3 in (0, 15, 16, 17, 20) and float(q[5]) > 30.6:   # 30 = boats on the lake
-                N[q[1], q[2]] = (float(q[3]) + 2400, float(q[4]) + 150, float(q[5]) - 30, int(q[8]) & 128)
+            if int(q[7]) >> 3 in (0, 15, 16, 17, 20) and (float(q[5]) > 30.6 or float(q[4]) > 5300 and float(q[5]) > 1):   # 30 = boats on the lake, 0 = boats on the sea
+                N[q[1], q[2]] = (*area.place(*map(float, q[3:6])), int(q[8]) & 128)
         elif q[1:3] != q[3:5]: E.add(tuple(sorted(((q[1], q[2]), (q[3], q[4])))))
     T = []
     for a, b in E:
@@ -346,7 +346,7 @@ def main():
     for k, layer, cell, d in (('road', 'routes_ab', ROAD, 1.5), ('track', 'routes_rail', TRACK, 1.5), ('build', 'buildings', BUILDING, 0)):
         for t in lod[k]:
             x, y = (math.floor(sum(p[a] for p in t) / 3072) * 1024 for a in (0, 1))
-            if all(2000 <= p[0] <= 5000 and 3350 <= p[1] <= 5350 for p in t): by[x, y]['maptile_3d01_%s_std' % layer].append((drape(t, d) if k == 'road' else lift(t, d), cell))
+            if all((int((p[0] + 800) // 200), int((9350 - p[1]) // 200) + 1) in land or on_land(math.floor(p[0] / GRID), math.floor(p[1] / GRID)) for p in t): by[x, y]['maptile_3d01_%s_std' % layer].append((drape(t, d) if k == 'road' else lift(t, d), cell))
     for x, y in sorted({(i * GRID // 1024 * 1024, j * GRID // 1024 * 1024) for i, j in H}):
         by[x, y]['maptile_3d01_terrain_std'] = [(t, GROUND) for t in ground_tris(H, x, y)]
     if '--swatch' in sys.argv:

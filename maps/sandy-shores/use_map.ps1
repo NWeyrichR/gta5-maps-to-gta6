@@ -21,5 +21,9 @@ if ($Map -eq 'yankton' -and $link) {
 $old, $new = @{ sandy = 'vc2vi_probe.luau', 'vc2vi_sandy.luau'; yankton = 'vc2vi_sandy.luau', 'vc2vi_probe.luau' }[$Map]
 if (Test-Path -LiteralPath "$V\scripts\$old") { Remove-Item -LiteralPath "$V\scripts\$old" }
 Copy-Item "$from\$new", "$from\vc2vi_npcs.luau", "$from\vc2vi_places.luau" "$V\scripts\" -Force
+if (Test-Path -LiteralPath "$V\scripts\vc2vi_challenges.luau") { Remove-Item -LiteralPath "$V\scripts\vc2vi_challenges.luau" }
+if (Test-Path -LiteralPath "$from\vc2vi_challenges.luau") { Copy-Item "$from\vc2vi_challenges.luau" "$V\scripts\" -Force }
+Get-ChildItem -LiteralPath "$V\scripts\lib" -Filter vc2vi_*.luau | Remove-Item
+if (Test-Path -LiteralPath "$from\lib") { Copy-Item "$from\lib\vc2vi_*.luau" "$V\scripts\lib\" }
 Copy-Item "$from\vc2vi_labels.txt", $maptile "$V\plugins\" -Force
 "map: $Map, $((Get-ChildItem -Recurse -File -LiteralPath $S).Count) files"
