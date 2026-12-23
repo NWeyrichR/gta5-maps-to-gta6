@@ -1,0 +1,18 @@
+#!/bin/bash
+# install.sh: everything that is built -> D:/SANDY/stream (hard links, nothing is copied: same disk), then use_map.ps1 sandy; game closed
+cd /d/SANDY || exit 1; S=stream/vc2vi_ss; mkdir -p $S
+python - <<'P'
+import os, glob
+S = 'D:/SANDY/stream/vc2vi_ss/'; want = {}
+for g in ('out/ny/tiles/*.zdr', 'out/far/zdr/*.zdr', 'out/ny/vc2vi_ss_all*.ztyp', 'out/far/vc2vi_sar_all*.ztyp', 'out/maptile/minimap_*.zdd', 'out/lights/*.zmap'):
+    for f in glob.glob('D:/SANDY/' + g): want[os.path.basename(f)] = f
+for n in os.listdir(S):
+    if n not in want: os.remove(S + n)
+for n, f in want.items():
+    if os.path.exists(S + n):
+        if os.path.samefile(S + n, f): continue
+        os.remove(S + n)
+    os.link(f, S + n)
+print('installed:', len(want), 'files', sum(os.path.getsize(f) for f in want.values()) // 1000000, 'MB')
+P
+pwsh -NoProfile -File tools/use_map.ps1 sandy

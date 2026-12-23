@@ -11,7 +11,7 @@ It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 | Map | State |
 |---|---|
 | North Yankton | works, as an island at sea; details below |
-| Sandy Shores and the Alamo Sea | in progress |
+| [Sandy Shores and the Alamo Sea](docs/SANDY-SHORES.md) | works: town, lake with GTA VI's own water, Grapeseed, interiors, lights, traffic, pause map |
 
 The guides in `docs` use North Yankton as the worked example.
 
@@ -65,6 +65,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [Night lights](docs/LIGHTS.md): how the game draws distant lights, and how ours were added
 - [3D pause map](docs/PAUSE-MAP.md): the format found, and the plugin
 - [Interior and traffic](docs/INTERIOR-AND-TRAFFIC.md)
+- [Sandy Shores](docs/SANDY-SHORES.md): what the second map needed; its tools are in `maps/sandy-shores`
 - [Building it again](docs/BUILDING.md)
 - [Tests and known issues](docs/TESTING.md)
 

@@ -7,6 +7,8 @@ Measured on GTA VI 1.0.2.1 with VODKA 0.4.13 and VISE 0.9.5.
 - **Objects made by script are born loose:** they fall and float on the sea. Pin them with `FREEZE_ENTITY_POSITION` the moment they exist.
 - **Archetype box:** it is copied when the object is born. Swapping the model of a small stock object does not work well, because the game culls it by the old box. Use your own `.ztyp`.
 - **Memory:** 27 large tiles at once crashed the game. Keep textures up to 512 px and only what is near.
+- **Memory of a big map:** on an 8 GB card the game closed without a message at about 7 GB in use. See [SANDY-SHORES.md](SANDY-SHORES.md).
+- **Files of a mounted map must not be rewritten** while the game runs, hard links included.
 - **Creating many objects in a row** hangs `vise_core`. Wait between them.
 - **A new `.ztyp` needs VISE 0.9.5.** On 0.7.1 it was registered and then failed to load (`failed to request the registered MapTypesStore resource`), even with a correct file.
 - **Death zone:** too far out at sea, the game itself kills the player in about 60 s, even when invincible.
@@ -26,10 +28,12 @@ A test shorter than 80 s proves nothing. The exact border is not known.
 - **Stock maps can be replaced** by VISE 0.9.5 (type, 64-bit name and version must match); new ones are skipped.
 - **Cars** fall asleep past about 130 m, and the `DELETE` functions do not remove a car made by script.
 - **Pedestrians** outside Leonida have no physics: they go in a straight line to the target, height included.
+- **Pedestrians near the sea:** with ground less than about 3 m above sea level they count as swimming and sink to 0.9 m. Set their height on every tick.
 
 ## VISE Luau
 
 - Do not use `vise.wait` inside `on_tick`: it hangs at `vise_core+0x16F36`. Count frames.
+- A script may hold at most 256 KB of source, and too much work in one go stops it ("Luau execution budget exceeded"): spread it over ticks.
 - There is no `os`. For time, use `MISC::GET_GAME_TIMER`.
 - Globals are read-only: use `local`.
 - Angles are in **radians**: `atan2(-dx, dy)`.

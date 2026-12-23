@@ -1,4 +1,4 @@
-﻿// VC2VI: headless GTA V Enhanced reader on CodeWalker.Core.
+// VC2VI: headless GTA V Enhanced reader on CodeWalker.Core.
 //   cwx stats <gtafolder>            count map files
 //   cwx ymap  <gtafolder> <name> <out.xml>   export one ymap/ytyp to XML by name
 //   cwx mesh  <gtafolder> <name.ydr> <out.txt>  highest-LOD mesh: "v x y z nx ny nz u v" / "f a b c" (0-based)
@@ -59,6 +59,26 @@ static class P
             foreach (var g in hit.GroupBy(x => Path.GetExtension(x.NameLower)).OrderByDescending(g => g.Count()))
                 Console.WriteLine($"{g.Key} {g.Count()} files {g.Sum(x => (long)x.FileSize) / 1048576.0:F1} MB");
             return 0;
+        }
+        if (a[0] == "raw")
+        {   // cwx raw <gta> <file name> <outdir>: every copy of a file, unpacked
+            int k = 0; foreach (var x in all.Where(x => x.NameLower == a[2].ToLowerInvariant())) { var d = x.File.ExtractFile(x); File.WriteAllBytes(Path.Combine(a[3], (k++) + "_" + x.Name), d); Console.WriteLine($"{k - 1} {x.Path} {d.Length}"); }
+            return 0;
+        }
+        if (a[0] == "region")
+        {   // cwx region <gta> <x0,y0,x1,y1> <out.txt>: every map with an entity in the box: path, flags, entities per level in the box
+            var bx = a[2].Split(',').Select(z => float.Parse(z, System.Globalization.CultureInfo.InvariantCulture)).ToArray(); var o = new System.Collections.Concurrent.ConcurrentBag<string>();
+            System.Threading.Tasks.Parallel.ForEach(all.Where(x => x.NameLower.EndsWith(".ymap")), new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, x =>
+            {
+                try
+                {
+                    var y = RpfFile.GetFile<YmapFile>(x); var es = (y?.AllEntities ?? new YmapEntityDef[0]).Where(e => { var p = e.CEntityDef.position; return p.X >= bx[0] && p.X < bx[2] && p.Y >= bx[1] && p.Y < bx[3]; }).ToList();
+                    int gr = y?.GrassInstanceBatches?.Length ?? 0; int cg = y?.CarGenerators?.Length ?? 0; if (es.Count == 0) return;
+                    o.Add($"{x.NameLower} {x.Path} flags {y._CMapData.flags} content {y._CMapData.contentFlags} parent {y._CMapData.parent} n {es.Count} grass {gr} cars {cg} " + string.Join(" ", es.GroupBy(e => e.CEntityDef.lodLevel.ToString().Replace("LODTYPES_DEPTH_", "")).Select(g => g.Key + "=" + g.Count())));
+                }
+                catch (Exception ex) { o.Add($"ERR {x.Path} {ex.Message}"); }
+            });
+            File.WriteAllLines(a[3], o.OrderBy(z => z)); Console.WriteLine(o.Count + " maps"); return 0;
         }
         if (a[0] == "world2")
         {
@@ -126,10 +146,31 @@ static class P
                 var ct = info.GetComponentType(slot); if (ct != VertexComponentType.Colour) return "-";
                 var c = vd.GetColour(i, slot); return $"{c.R},{c.G},{c.B},{c.A}";
             }
-            int ents = 0, miss = 0; long tv = 0; bool wantLod = a[5] == "lod";
+            // CWX_BOX x0,y0,x1,y1: only entities placed in this box (GTA V coordinates); CWX_SHIFT dx,dy,dz: moves everything
+            float[] Env(string k, string d) => (Environment.GetEnvironmentVariable(k) ?? d).Split(',').Select(z => float.Parse(z, inv)).ToArray();
+            var box = Env("CWX_BOX", "-99999,-99999,99999,99999"); var sh = Env("CWX_SHIFT", "0,0,0"); var shift = new SharpDX.Vector3(sh[0], sh[1], sh[2]);
+            var veg = new System.Text.RegularExpressions.Regex("^prop_(bush|tree|veg|plant|cactus|grass|desert_iron|skunk|palm|pine|joshua|agave|aloe|yucca|fern|log|weed|rock|creosote|s_pine|w_r_cedar|cat_tail|reed|dandy|dryweed|thindesert|coral)|_tree|bush_|_veg|_rocks?_|_roks"); var vegSeen = new System.Collections.Generic.HashSet<string>();
+            var drC = new System.Collections.Generic.Dictionary<string, (DrawableBase, LightAttributes[])>();
+            int ents = 0, miss = 0; long tv = 0; bool wantLod = a[5] == "lod" || a[5] == "slod"; var wantLevel = a[5] == "slod" ? rage__eLodType.LODTYPES_DEPTH_SLOD1 : rage__eLodType.LODTYPES_DEPTH_LOD;
             var levels = new System.Collections.Generic.Dictionary<string, int>();
-            var sb = new StreamWriter(Path.Combine(a[3], "mesh.txt"));
-            foreach (var mapName in a[2].Split(','))
+            var sb = new StreamWriter(Path.Combine(a[3], "mesh.txt"), false, new System.Text.UTF8Encoding(false), 1 << 20);
+            // CWX_TILES x0,y0,x1,y1 (tile numbers): writes <outdir>/tiles/<x>_<y>.txt (200 m) in place of mesh.txt; a block that crosses tiles goes to each
+            var tl = Environment.GetEnvironmentVariable("CWX_TILES")?.Split(',').Select(int.Parse).ToArray(); var tw = new System.Collections.Generic.Dictionary<(int, int), StreamWriter>();
+            if (tl != null) Directory.CreateDirectory(Path.Combine(a[3], "tiles")); var weight = new System.Collections.Generic.Dictionary<(int, int, string), long>();
+            void Put(string head, System.Text.StringBuilder gb, float[] X, float[] Y, ushort[] ix, string what)
+            {
+                if (tl == null) { sb.Write(gb.ToString()); return; }
+                var ts = new System.Collections.Generic.HashSet<(int, int)>();
+                for (int i = 0; i + 2 < ix.Length; i += 3) ts.Add(((int)Math.Floor((X[ix[i]] + X[ix[i + 1]] + X[ix[i + 2]]) / 600), (int)Math.Floor((Y[ix[i]] + Y[ix[i + 1]] + Y[ix[i + 2]]) / 600)));
+                string txt = null;
+                foreach (var t in ts)
+                {
+                    if (t.Item1 < tl[0] || t.Item2 < tl[1] || t.Item1 > tl[2] || t.Item2 > tl[3]) continue;
+                    if (!tw.TryGetValue(t, out var w)) tw[t] = w = new StreamWriter(Path.Combine(a[3], "tiles", t.Item1 + "_" + t.Item2 + ".txt"), false, new System.Text.UTF8Encoding(false), 1 << 19);
+                    w.Write(head); w.Write(txt ?? (txt = gb.ToString())); var k = (t.Item1, t.Item2, what); weight[k] = (weight.TryGetValue(k, out var o) ? o : 0) + X.Length / ts.Count;
+                }
+            }
+            foreach (var mapName in a[2].StartsWith("@") ? File.ReadAllLines(a[2].Substring(1)) : a[2].Split(','))
             {
             var ym = all.FirstOrDefault(x => x.NameLower == mapName); if (ym == null) { Console.WriteLine("no map " + mapName); continue; }
             var ymap = RpfFile.GetFile<YmapFile>(ym);
@@ -150,19 +191,23 @@ static class P
                 bool blown = nm == "des_prologue_door"; if (blown) nm = "des_plog_door_end";  // destructible: state after the blast
                 var lk = en.CEntityDef.lodLevel.ToString(); levels[lk] = levels.TryGetValue(lk, out var lc) ? lc + 1 : 1;
                 bool isHd = en.CEntityDef.lodLevel == rage__eLodType.LODTYPES_DEPTH_HD || en.CEntityDef.lodLevel == rage__eLodType.LODTYPES_DEPTH_ORPHANHD;
-                if (inside.Contains(en) ? wantLod : wantLod ? en.CEntityDef.lodLevel != rage__eLodType.LODTYPES_DEPTH_LOD : !isHd) continue;
+                if (inside.Contains(en) ? wantLod : wantLod ? en.CEntityDef.lodLevel != wantLevel : !isHd) continue;
+                { var ep = inside.Contains(en) ? en.Position : en.CEntityDef.position; if (ep.X < box[0] || ep.X >= box[2] || ep.Y < box[1] || ep.Y >= box[3]) continue; }
                 curModel = blown ? JenkHash.GenHash(nm) : (uint)en.CEntityDef.archetypeName; LightAttributes[] la = null;
                 DrawableBase dr = null;
-                try {
+                bool cached = drC.TryGetValue(nm, out var dc); if (cached) { dr = dc.Item1; la = dc.Item2; }
+                if (!cached) try {
                     if (byName.TryGetValue(nm + ".ydr", out var ye)) { var dd = RpfFile.GetFile<YdrFile>(ye)?.Drawable; dr = dd; la = dd?.LightAttributes?.data_items; }
                     else if (byName.TryGetValue(nm + ".yft", out var fe)) { var fr = RpfFile.GetFile<YftFile>(fe)?.Fragment; dr = fr?.Drawable; la = fr?.LightAttributes?.data_items; }
                     else if (dddOf.TryGetValue(curModel, out var dh) && dh != 0 && yddBy.TryGetValue(dh, out var de)) { var dy = RpfFile.GetFile<YddFile>(de); if (dy?.Dict != null && dy.Dict.TryGetValue(curModel, out var d1)) dr = d1; }
                 } catch { }
+                if (!cached) { if (drC.Count > 1500) drC.Clear(); drC[nm] = (dr, la); }
                 if (dr == null) { miss++; Console.WriteLine("missing " + nm); continue; }
                 ents++;
                 var pos = en.CEntityDef.position; var q = en.CEntityDef.rotation;
                 var rot = new SharpDX.Quaternion(q.X, q.Y, q.Z, q.W); rot.Invert();  // ymap stores the inverse
                 if (inside.Contains(en)) { pos = en.Position; rot = en.Orientation; }
+                pos += shift;
                 var sc = new SharpDX.Vector3(en.CEntityDef.scaleXY, en.CEntityDef.scaleXY, en.CEntityDef.scaleZ);
                 foreach (var L in la ?? new LightAttributes[0])
                 {
@@ -171,9 +216,16 @@ static class P
                     var lp = SharpDX.Vector3.Transform(l0 * sc, rot) + pos; var ld = SharpDX.Vector3.Transform(d0, rot);
                     lights.AppendLine(string.Format(inv, "{0} {1:F2} {2:F2} {3:F2} {4:F3} {5:F3} {6:F3} {7} {8} {9} {10:F2} {11:F2} {12:F1} {13} {14:F1} {15:F1} {16} {17} {18}", nm, lp.X, lp.Y, lp.Z, ld.X, ld.Y, ld.Z, L.ColorR, L.ColorG, L.ColorB, L.Intensity, L.Falloff, L.FalloffExponent, L.Type, L.ConeInnerAngle, L.ConeOuterAngle, L.Flags, L.TimeFlags, L.Flashiness));
                 }
-                sb.WriteLine("e " + nm + (inside.Contains(en) ? " int" : "") + " " + mapName);
+                var head = "e " + nm + (inside.Contains(en) ? " int" : "") + " " + mapName + "\r\n"; if (tl == null) sb.Write(head);
                 if (Environment.GetEnvironmentVariable("CWX_LIGHTS") == "1") continue;  // lamps only
                 var models = dr.DrawableModels?.High ?? dr.AllModels;
+                if (veg.IsMatch(nm))
+                {   // plants: the medium model (the low one when that is still heavy); they are more than half of all vertices here
+                    int Vc(DrawableModel[] m) => m == null || m.Length == 0 ? 0 : m.Sum(z => z.Geometries.Sum(g => g.VerticesCount));
+                    var dm = dr.DrawableModels; int hv = Vc(models), mv = Vc(dm?.Med), lv = Vc(dm?.Low);
+                    if (hv > 250 && mv > 0) { models = dm.Med; if (mv > 2500 && lv > 0) models = dm.Low; } else if (hv > 2500 && lv > 0) models = dm.Low;
+                    if (vegSeen.Add(nm)) Console.WriteLine($"plant {nm} {hv} {mv} {lv} -> {Vc(models)}");
+                }
                 foreach (var mdl in models)
                 foreach (var g in mdl.Geometries)
                 {
@@ -197,13 +249,14 @@ static class P
                             if (pl.Parameters[i].Data is TextureBase tb && pn.Contains("texturesampler") && !pn.Contains("bump") && !pn.Contains("lookup"))
                             { var t = FindTex(tb, dr); if (t != null) { dif = t.Name; SaveTex(t); } }
                         }
-                    sb.WriteLine($"g {g.Shader?.Name} {dif} {nrm} {g.Shader?.RenderBucket}");
+                    var gb = new System.Text.StringBuilder(vd.VertexCount * 90); var X = new float[vd.VertexCount]; var Y = new float[vd.VertexCount];
+                    gb.AppendLine($"g {g.Shader?.Name} {dif} {nrm} {g.Shader?.RenderBucket}");
                     if (pl != null && (g.Shader?.Name.ToString() ?? "").StartsWith("terrain"))
                     {
                         var ls = new System.Collections.Generic.List<string>();
                         for (int i = 0; i < pl.Count; i++)
                             if (pl.Parameters[i].Data is TextureBase tb) { var t = FindTex(tb, dr); if (t != null) { SaveTex(t); ls.Add(pl.Hashes[i].ToString() + "=" + t.Name); } }
-                        sb.WriteLine("l " + string.Join(" ", ls));
+                        gb.AppendLine("l " + string.Join(" ", ls));
                     }
                     for (int i = 0; i < vd.VertexCount; i++)
                     {
@@ -219,15 +272,18 @@ static class P
                         else if (tt == VertexComponentType.Half2) { var t = vd.GetHalf2(i, 6); u = (float)t.X; w = (float)t.Y; }
                         var wp = SharpDX.Vector3.Transform(p * sc, rot) + pos;
                         var wn = SharpDX.Vector3.Transform(n, rot);
-                        sb.WriteLine(string.Format(inv, "v {0:F4} {1:F4} {2:F4} {3:F3} {4:F3} {5:F3} {6:F5} {7:F5} {8} {9}{10}", wp.X, wp.Y, wp.Z, wn.X, wn.Y, wn.Z, u, w, Col(vd, info, i, 4), Col(vd, info, i, 5), Uv1(vd, info, i, g)));
+                        X[i] = wp.X; Y[i] = wp.Y;
+                        gb.AppendLine(string.Format(inv, "v {0:F4} {1:F4} {2:F4} {3:F3} {4:F3} {5:F3} {6:F5} {7:F5} {8} {9}{10}", wp.X, wp.Y, wp.Z, wn.X, wn.Y, wn.Z, u, w, Col(vd, info, i, 4), Col(vd, info, i, 5), Uv1(vd, info, i, g)));
                     }
                     var ix = g.IndexBuffer.Indices;
-                    for (int i = 0; i + 2 < ix.Length; i += 3) sb.WriteLine($"f {ix[i]} {ix[i + 1]} {ix[i + 2]}");
+                    for (int i = 0; i + 2 < ix.Length; i += 3) gb.AppendLine($"f {ix[i]} {ix[i + 1]} {ix[i + 2]}");
+                    Put(head, gb, X, Y, ix, inside.Contains(en) ? "int:" + mapName : nm);
                     tv += vd.VertexCount;
                 }
             }
             }
-            sb.Close(); File.WriteAllText(Path.Combine(a[3], "lights.txt"), lights.ToString());
+            sb.Close(); foreach (var w in tw.Values) w.Close();
+            File.WriteAllLines(Path.Combine(a[3], "weight.txt"), weight.Select(z => $"{z.Key.Item1} {z.Key.Item2} {z.Key.Item3} {z.Value}")); File.WriteAllText(Path.Combine(a[3], "lights.txt"), lights.ToString());
             foreach (var kv in levels) Console.WriteLine($"level {kv.Key} {kv.Value}");
             Console.WriteLine("textures not found: " + string.Join(" ", lostT));
             Console.WriteLine($"entities {ents} missing {miss} verts {tv} textures {have.Count}");
