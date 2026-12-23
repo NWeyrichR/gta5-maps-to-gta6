@@ -51,7 +51,7 @@ The columns are listed in [FORMATS.md](FORMATS.md).
 2. **A file name for a hash.** The real names of the two files are unknown. `tools/namefor` inverts MurmurHash3 and finds a 16-character name with the same 64-bit value.
 3. **Write the tables.** `tools/make_lodlights.py` rebuilds both files from the stock ones. Intensity is GTA V's × 80. Traffic and crossing lights get 30% of that, or they paint the trees red.
 4. **Points with a clip plane.** Every spot is written as a point plus a plane facing the way the lamp points, so it only lights what is in front. Ordinary points get a plane 15 cm above them, which keeps the light off the roof. Planes are relative to the lamp: lit is where `x*a + y*b + z*c + d > 0`.
-5. **Fill in close up.** The game leaves a distant lamp out while the camera is inside its volume (we assume a real lamp takes over there in the stock game). `vc2vi_probe.luau` then draws an ordinary light with the same colour, range and power, from the `CLOSE_LAMPS` table that `make_lodlights.py` writes.
+5. **Fill in close up.** The game leaves a distant lamp out while the camera is inside its volume (we assume a real lamp takes over there in the stock game). `vc2vi_probe.luau` then draws an ordinary light with the same colour, range and power, from the `CLOSE_LAMPS` table that `make_lodlights.py` writes. Outdoor lamps are filled in only after dark (17:30 to 7:00, with a fade); the bank's at any hour.
 6. **Move the box.** The game streams and culls a map by a box in its own table, not by the one in the file. `plugin/vc2vi_map` stretches the two boxes. It writes only when the file comes from the mod and the box is exactly the stock one.
 
 ## Traps

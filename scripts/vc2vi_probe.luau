@@ -1455,21 +1455,22 @@ vise.on_tick(function()
         local _, x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
         if not x then return end
         lit = {}
-        if NATIVE_LAMPS then
-            local ok, cx, cy = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
-            if ok and cx then x, y = cx, cy end
-            -- those the camera can reach before the next look: 40 m on top of the range
-            for _, l in ipairs(CLOSE_LAMPS) do
-                if (l[1] - x) ^ 2 + (l[2] - y) ^ 2 < (l[7] + 40) ^ 2 then table.insert(lit, l) end
-            end
-            return
-        end
         local _, hour = call("CLOCK::GET_CLOCK_HOURS", "->i32")
         local _, minute = call("CLOCK::GET_CLOCK_MINUTES", "->i32")
         if type(hour) == "number" and type(minute) == "number" then
             local h = hour + minute / 60
             -- 0 by day, 1 at night; they come up from 17:30 to 18:15 and go down from 6:30 to 7:00
             dusk = h > 12 and math.clamp((h - 17.5) / 0.75, 0, 1) or math.clamp((7 - h) / 0.5, 0, 1)
+        end
+        if NATIVE_LAMPS then
+            local ok, cx, cy = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+            if ok and cx then x, y = cx, cy end
+            -- those the camera can reach before the next look: 40 m on top of the range
+            for n, l in ipairs(CLOSE_LAMPS) do
+                -- the last ones are the bank's (INSIDE), lit day and night; the rest only after dark
+                if (dusk > 0 or n > #CLOSE_LAMPS - #INSIDE) and (l[1] - x) ^ 2 + (l[2] - y) ^ 2 < (l[7] + 40) ^ 2 then table.insert(lit, { l, n > #CLOSE_LAMPS - #INSIDE }) end
+            end
+            return
         end
         if dusk > 0 and (x - 3400) ^ 2 + (y - 4400) ^ 2 < 4500 ^ 2 then
             for _, l in ipairs(LIGHTS) do table.insert(lit, { l, true }) end
@@ -1485,9 +1486,10 @@ vise.on_tick(function()
             if lit_tick % 600 == 1 then log("near lamps: %s", tostring(cx)) end
             return
         end
-        for _, l in ipairs(lit) do
+        for _, q in ipairs(lit) do
+            local l = q[1]
             if (l[1] - cx) ^ 2 + (l[2] - cy) ^ 2 + (l[3] - cz) ^ 2 < l[7] ^ 2 then
-                call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8] * NEAR_POWER)
+                call("GRAPHICS::DRAW_LIGHT_WITH_RANGE", "v3,i32,i32,i32,f32,f32->", l[1], l[2], l[3], l[4], l[5], l[6], l[7], l[8] * NEAR_POWER * (q[2] and 1 or dusk))
             end
         end
         return
