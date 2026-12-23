@@ -1446,6 +1446,7 @@ local CLOSE_LAMPS = {
 }
 local NATIVE_LAMPS = true -- false draws every lamp from here, as before (then remove the two .zmap files)
 local NEAR_POWER = 1.0
+local eye -- where the camera was in the last tick
 local lit, lit_tick, LIGHT_POWER, dusk = {}, 0, 40.0, 0
 vise.on_tick(function()
     lit_tick += 1
@@ -1470,22 +1471,26 @@ vise.on_tick(function()
                 -- the last ones are the bank's (INSIDE), lit day and night; the rest only after dark
                 if (dusk > 0 or n > #CLOSE_LAMPS - #INSIDE) and (l[1] - x) ^ 2 + (l[2] - y) ^ 2 < (l[7] + 40) ^ 2 then table.insert(lit, { l, n > #CLOSE_LAMPS - #INSIDE }) end
             end
-            return
-        end
-        if dusk > 0 and (x - 3400) ^ 2 + (y - 4400) ^ 2 < 4500 ^ 2 then
+        elseif dusk > 0 and (x - 3400) ^ 2 + (y - 4400) ^ 2 < 4500 ^ 2 then
             for _, l in ipairs(LIGHTS) do table.insert(lit, { l, true }) end
         end
-        if (x - 4506) ^ 2 + (y - 4157) ^ 2 < 60 * 60 then -- the bank's own lamps, day and night
+        if not NATIVE_LAMPS and (x - 4506) ^ 2 + (y - 4157) ^ 2 < 60 * 60 then -- the bank's own lamps, day and night
             for _, l in ipairs(INSIDE) do table.insert(lit, { l, false }) end
         end
     end
     if NATIVE_LAMPS then
-        if #lit == 0 then return end
+        if #lit == 0 then eye = nil return end
         local ok, cx, cy, cz = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
         if not ok or not cx then
             if lit_tick % 600 == 1 then log("near lamps: %s", tostring(cx)) end
             return
         end
+        -- the picture shows where the camera will be one tick later; without this step a lamp flashes when its range is crossed
+        local px, py, pz = cx, cy, cz
+        if eye and (cx - eye[1]) ^ 2 + (cy - eye[2]) ^ 2 + (cz - eye[3]) ^ 2 < 9 then
+            cx, cy, cz = 2 * cx - eye[1], 2 * cy - eye[2], 2 * cz - eye[3]
+        end
+        eye = { px, py, pz }
         for _, q in ipairs(lit) do
             local l = q[1]
             if (l[1] - cx) ^ 2 + (l[2] - cy) ^ 2 + (l[3] - cz) ^ 2 < l[7] ^ 2 then

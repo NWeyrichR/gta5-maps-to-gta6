@@ -64,6 +64,8 @@ The columns are listed in [FORMATS.md](FORMATS.md).
 | Orange lamps are blue | the low byte of the colour is **red** |
 | All lamps vanish when the camera turns | the box in the game's table was still in the south-west |
 | Light patches on roofs | no clip plane; `DRAW_LIGHT_WITH_RANGE` also goes through roofs |
+| A lamp near you blinks about twice a second | the script skipped drawing in the tick that rebuilds its list; a script light must be drawn in every tick. `tools/flicker.py` measures this |
+| A lamp flashes for one frame when you cross its range | the script's camera position is one frame old; it now steps ahead by the last movement. A faint single-frame change can remain |
 | A lamp goes dark when you walk up to it | the camera is inside its volume. The state byte makes no difference; content type 131072 turned all our lamps off |
 
 `+0x4E` matches the rule in 470 of the 472 stock files tested. The other two have 0, which keeps everything.
