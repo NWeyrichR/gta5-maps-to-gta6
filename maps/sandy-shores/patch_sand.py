@@ -6,12 +6,13 @@ sys.path.insert(0, 'D:/SANDY/tools')
 from mm3 import mm3_64
 from ny_build import P_DIFFUSE
 import zdr
-SAND = ('cs_rsn_sl_road_0006', 'cs_rsn_sl_townroad_03', 'cs_rsn_sl_townroad_06')   # all of it
-CRACK = ('cs_rsn_sl_road_0007', 'cs_rsn_sl_road_0008')                             # only the dithered steps
+from road_rules import SAND, CRACK
 DEC = json.load(open('D:/SANDY/out/decals.json')); KEEP = 'D:/SANDY/out/before_sand/'; os.makedirs(KEEP, exist_ok=True); test = '--test' in sys.argv; files = parts = 0
 for f in [a for a in sys.argv[1:] if a != '--test']:
-    stem = os.path.basename(f)[:-4].lower(); p = stem.split('_'); dec = [n.lower() for n in DEC.get(f'{p[2]}_-{p[3][1:]}', [[]])[0]]
-    want = {mm3_64(f'vc2vi_{stem}_{n}{k}') for n in dec for k in ('', '~1', '~2', '~3', '~4') if n.startswith(SAND) or k and n.startswith(CRACK)}
+    stem = os.path.basename(f)[:-4].lower(); p = stem.split('_')
+    if len(p) < 4 or not p[3][1:].isdigit(): continue
+    dec = [n.lower() for n in DEC.get(f'{p[2]}_-{p[3][1:]}', [[]])[0]]
+    want = {mm3_64(f'vc2vi_{stem}_{n}{k}') for n in dec for k in ('', '~1', '~2', '~3', '~4') if SAND.match(n) or k and CRACK.match(n)}
     if not want: continue
     b = open(f, 'rb').read(); _, sf, gf = struct.unpack_from('<III', b, 4); S = (sf & 0x7FFF0000) + (sf & 0xFFF0); r = zlib.decompress(b[16:], -15); s = bytearray(r[:S])
     Q = lambda o: struct.unpack_from('<Q', s, o)[0]; P = lambda o: Q(o) & 0xFFFFFFF; sg = P(0x10); hit = 0

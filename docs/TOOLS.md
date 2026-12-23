@@ -81,6 +81,12 @@ These only read. The pause map plugin is what writes to memory.
 | `dis_at.py`, `xref.py`, `callers.py`, `pdata.py` | in the file: code at an address, who uses a piece of data, who calls a function, where it starts |
 | `gmem.py`, `memfind.py`, `memxref.py`, `fdis.py`, `sig.py` | in the running game: read, search text and numbers, find uses, disassemble, search patterns |
 
+In `maps/sandy-shores`, faster ways to read the code of the running game:
+
+- `codedump.py`: saves the code once, then finds every reference to an address (`x rva,...`), every use of an offset (`d lo hi`) and byte patterns (`b hex`) in seconds. The saved code is never put in this repository.
+- `func.py rva...`: prints whole functions, found by the table of functions.
+- `script_areas.py`: lists the game's named areas.
+
 `catch.py` attaches as a debugger and prints where the game crashed. `sdis.py` disassembles the file, following jumps.
 
 ### Night lights
@@ -90,6 +96,21 @@ These only read. The pause map plugin is what writes to memory.
 - `find_callers.py rva...`: every call or jump to a function
 - `xref_state.py rva...`: code that refers to an address
 - `dis_strings.py rva before after`: disassembly with the strings it refers to
+
+### Sandy Shores only (`maps/sandy-shores`)
+
+| Script | What it does |
+|---|---|
+| `find_frags.py`, `frag_show.py`, `frag.py`, `make_props.sh` | list GTA VI's fragments, show one, turn GTA V props into fragments, write their types ([PROPS.md](PROPS.md)) |
+| `make_scenarios.py`, `make_animals.py` | GTA V's scenario points, and the animal places out of them ([LIFE.md](LIFE.md)) |
+| `make_roads.py`, `road_rules.py` | GTA V's roads in GTA VI's format ([ROADS.md](ROADS.md)) |
+| `flag_places.py` | where GTA V's cloth flags hang: `gen_map.py` puts GTA VI's waving flags there with GTA V's picture. The sheriff's flag was seen waving; the US flag at 4271 3841 was not visible yet |
+| `find_shader.py` | which stock props use a shader, and where its record is |
+| `tex_names.py` | names of the textures in the game's files |
+| `maptile.py` | the pause map; land borders are now rounded (built, not looked at in the game yet) |
+| `try_tiles.sh`, `watch_start.sh` | install a few new tiles and start the game, watching whether it survives |
+| `pause_build.sh pid` | holds a long build while the game is open |
+| `tests/` | scripts dropped into `scripts` for one test: crime and police, death, start camera, zones, roads. `death_test` kills the player on purpose: take it out afterwards |
 
 ## 8. Old experiments
 

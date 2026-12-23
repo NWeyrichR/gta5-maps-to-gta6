@@ -1,30 +1,62 @@
-# Water above the sea
+# Water: lakes and rivers without the sea
 
-Found on 23 December 2026 (build 1.0.2.1). Goal: lakes and rivers at their own height, without moving GTA VI's ocean.
+Found on 23 December 2026 (build 1.0.2.1). Lakes and rivers at any height, as GTA VI's own water: people swim and dive in it, fish live in it, it has waves and reflections. No object, no script and no trick with the ocean is involved.
 
-## What works, seen in the game
+## GTA VI still uses GTA V's water quads
 
-- GTA VI has inland water at any height. A stock lake at -2893, 6694 lies at 112 m; the player swims and dives there.
-- Its surface is made of pieces placed in map files like any object (`levels/americas/map/environment/water/`). Put into our own map file, the same pieces show waves and reflections 40 m above the Alamo Sea.
-- `WATER::_SET_GLOBAL_WATER_HEIGHT_OFFSET "f32->"` moves the whole ocean: at 50 the player swam at 36 m, 0 puts it back.
+All water of the world, the sea included, is one table in memory. A piece is GTA V's `CWaterQuad`: a rectangle or a right triangle of one height. The numbers of GTA V's `water.xml` fit without change, opacities included.
 
-## The pieces
+Pointer at `image + 0x92DB3B0`, to a structure `m`:
 
-Named by 64-bit key only. Flags of the entity: `0x180014`.
+- `[m]`: the list of pieces, 0x2C bytes each. Stock has 7216, and room for about 16 more.
+- `m + 0x140`: the grid. 60 columns (x) by 68 rows (y) of 512 m cells, 12 bytes each: `i16 count, i16 first`, then four more i16 (probably waves and calm areas; not studied).
+- `column = (x + 19456) // 512`, `row = (y + 17408) // 512`, `cell = column * 68 + row`.
 
-| Piece | Key | joaat | Size | Distance |
-|---|---|---|---|---|
-| surface | `cd4709973b506cd2` | `db05214e` | 64 x 64 m, flat | 289 m |
-| volume | `3379f05dca9a6e90` | `5068318c` | 64 x 64 m, 60 m deep | 121 m |
+| Offset | Type | Meaning |
+|---|---|---|
+| +0x00 | 4 x i16 | min x, min y, max x, max y, whole metres |
+| +0x08 | 4 x u8 | opacity at the corners (`a1` to `a4` of `water.xml`; 26 nearly everywhere) |
+| +0x10 | f32, f32 | triangle: slope and offset of the line `y = slope * x + offset`; 0, 0 for a rectangle |
+| +0x18 | f32 | height |
+| +0x1C | u8 | type |
+| +0x20 | 4 x u8 | `02 02 02 02` |
+| +0x28 | 2 x u8 | `01 45` for the sea, `01 41` for most inland lakes |
 
-A stock lake also has surfaces of 128 m (seen up to about 900 m) and one of the whole lake (6 and 20 km). `gen_map.py` reads `out/water.txt`: `surface|volume x y z`.
+| Type | Slope | Water lies | Right angle at |
+|---|---|---|---|
+| 0 | - | whole rectangle | - |
+| 1 | negative | below the line | min x, min y |
+| 2 | positive | above | min x, max y |
+| 3 | negative | above | max x, max y |
+| 4 | positive | below | max x, min y |
 
-## What does not work yet
+The stock sea lies at 0.3; stock lakes from 2.1 to 40.
 
-- **Nobody swims in it.** The player falls through surface and volume. The stock collision is a thin sheet exactly at the height of the water, filter `0x8000000, 0, 0x3e00000, 0`, material `0x84004d9c`, in separate `*_water_bvh` packages. The same sheet on an object made by script (`make_water_sheet.py`) did not carry the player either. We think the game only looks for water in the fixed collision of the map; not proven.
-- **The pieces are missing at the first load.** Our map is read before the river models are known, and those entities stay empty. After going far away and coming back they are there.
-- Made by script (`_CREATE_OBJECT`), the pieces exist but show nothing.
+**A piece must lie inside one cell.** The game only looks at the pieces of the cell a point is in. Our first test piece crossed a border, and the player fell through the half without an entry.
 
-## Lamps and the level
+## How a map gets its water
 
-The plugin knew the two lamp files by their slot. Leaving out packages moves the slots (53228 became 3314), so all lamps were gone. They are now found by name.
+1. `make_water.py` reads GTA V's `water.xml`, moves the quads to their place in GTA VI and cuts them at the cell borders. A triangle becomes a smaller triangle on each side and a rectangle. It checks itself: 77 quads became 135 pieces, 1850920 m2 before and 1850883 after (rounding to metres).
+2. The result is `plugins/vc2vi_waterquads.txt`: `hole x0 y0 x1 y1` takes the stock sea away there, `quad ...` adds a piece.
+3. The plugin (`apply_water` in `lib.rs`) copies the stock list into a longer one of its own, adds our pieces, swaps the pointer, and only then changes the cells: the old cells are right for both lists, so there is no moment with a wrong table. 40 cells changed. It is done again if the game makes a new table.
+
+There is now no sea under the Alamo Sea or under the land round it. Rivers are the same thing: rows of small pieces.
+
+![The Alamo Sea](photos/water-lake.jpg)
+![Swimming in it](photos/water-swim.jpg)
+
+## Tests
+
+| Test | Result |
+|---|---|
+| One piece at height 12, in the running game | swimming and in water, stable at 11.54, surface, diving, fish |
+| Alamo Sea with our table | surface to the shore, reflections, the player swims, 80 to 126 FPS |
+| River at 2080, 4540 | water between the banks |
+| Boats, and a river that changes height | not tested yet with the table |
+
+## Tried before
+
+- **Moving the map down** so that the ocean filled the lake. It worked, but the whole map had to sit 30 m lower. It is no longer needed.
+- `WATER::_SET_GLOBAL_WATER_HEIGHT_OFFSET "f32->"` moves the whole ocean.
+- **Water objects in the map file.** Stock lakes also have surface pieces (`cd4709973b506cd2`, 64 x 64 m) and volumes (`3379f05dca9a6e90`). They show waves, but nobody swims in them.
+- **A collision sheet** with the filter of stock water (`0x8000000, 0, 0x3e00000, 0`, material `0x84004d9c`), as an object and as fixed collision of the map: the player falls through. Swimming asks the table, not the collision.

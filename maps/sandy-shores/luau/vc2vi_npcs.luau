@@ -24,6 +24,12 @@ local DEPOT = { 3500.0, 4400.0, 420.0 }
 local CAR_MODELS = { "rancher", "emperor", "bobcatxl", "granger", "rebel", "mesa" }
 local PED_MODELS = { "s_m_x_aa_farmworkerrural_00", "s_m_x_aa_farmworkerdairy_00", "a_m_m_myways_00", "a_m_m_aa_corporate_formal_mixed_high_00", "a_f_m_aa_corporate_formal_mixed_high_00" }
 
+-- Mount Chiliad: no traffic. Now and then somebody on foot, and more rarely a Sanchez on its way up.
+local WILD = { 1600.0, 4000.0, 4750.0, 6500.0, 55.0 } -- x from, to, y from, to, above this height
+local HIKER_WAIT, BIKE_WAIT = { 100.0, 260.0 }, { 300.0, 600.0 } -- seconds until the next one, at least and at most
+local BIKE = vise.mm3_64("sanchez")
+local next_hiker, next_bike = 0, 0
+
 local TALL = 1.0 -- from the feet to the point the game calls the position
 local WALK = "0x" .. "FFFFFFFF" .. "3F800000" -- time -1, speed 1.0
 
@@ -103,6 +109,10 @@ local function on_road(s, dir, side) -- point at s metres; dir 1 = east, -1 = we
     return a[1] + (b[1] - a[1]) * t + math.cos(h) * side, a[2] + (b[2] - a[2]) * t + math.sin(h) * side, a[3] + (b[3] - a[3]) * t, wrap(h)
 end
 local function flag(s, bit) return bit32.band(ACROSS[math.clamp(math.floor(s / STEP + 0.5) + 1, 1, #ACROSS)][7], bit) > 0 end
+local function wild(s) -- is this part of the current road up on the mountain? highways do not count
+    local x, y, z = on_road(s, 1, 0)
+    return x > WILD[1] and x < WILD[2] and y > WILD[3] and y < WILD[4] and z > WILD[5] and not flag(s, 4)
+end
 local function goes(s, dir) return flag(s, dir > 0 and 1 or 2) end -- may cars go this way here?
 local COLUMN = { [1] = { 1, 2, 5, 6 }, [-1] = { 3, 4, 6, 5 } }
 local function place(s, dir, lane) -- metres to the right of the line, seen the way it goes; lane 1 = right, 2 = left, 3 = right edge, 4 = left edge
@@ -219,6 +229,10 @@ end
 local function park(car, ped, model)
     if not exists(car) then return end
     if player_in(car) then return let_go(car, true) end -- never with the player in it
+    if model == BIKE then -- the depot is for cars
+        if ped then drop(ped, false) end
+        return drop(car, true)
+    end
     call("VEHICLE::SET_VEHICLE_FORWARD_SPEED", "h,f32,b->", car, 0.0, false)
     hold(car, true)
     if ped then call("ENTITY::SET_ENTITY_VISIBLE", "h,b->", ped, false) end
@@ -289,7 +303,7 @@ local function guide(o) -- a new short leg along the road
         -- People out here have no physics: they go in a straight line to the target, height included. So the target is a
         -- point close by, at the height of the hips above the real ground.
         local side = place(s + o.dir * 9, o.dir, o.lane)
-        if not flag(s + o.dir * 9, 8) then return false end -- out of town: nobody walks there
+        if not o.wild and not flag(s + o.dir * 9, 8) then return false end -- out of town: nobody walks there
         local x, y = on_road(s + o.dir * 9, o.dir, side)
         -- packed task record: target, {speed 1.0, time -1}, the rest zero
         call("TASK::TASK_GO_STRAIGHT_TO_COORD", "h,v3,u64,u64,u64,u64,u64,u64,u64,u64->", o.ped, x, y, ground(s + o.dir * 9, o.dir, side) + TALL, WALK, "0x0", "0x0", "0x0", "0x0", "0x0", "0x0", "0x0")
@@ -311,7 +325,7 @@ local function hand_over(o)
             local t = nearest(x, y)
             for _, d in ipairs({ 1, -1 }) do
                 local rest = d > 0 and LEN - t or t
-                if rest > 60 and goes(t, d) and goes(t + d * 20, d) then
+                if rest > 60 and goes(t, d) and goes(t + d * 20, d) and (o.wild or not wild(t + d * 40)) then
                     for lane = 1, 2 do
                         local ex, ey, _, eh = on_road(t, d, place(t, d, lane))
                         local far = math.sqrt((ex - x) ^ 2 + (ey - y) ^ 2)
@@ -382,7 +396,29 @@ local function begin(px, py)
         dir = -dir
         if not goes(s, dir) or speed_now < 8 and math.random() < 0.7 then return end
     elseif kind == "car" and speed_now > 12 and math.random() < 0.4 and goes(s, -dir) then dir = -dir end
-    if kind == "walk" and not flag(s, 8) then return end
+    local up = wild(s)
+    if up then
+        for _, o in ipairs(list) do if o.wild and o.kind == kind then return end end -- one at a time
+        local t, wait = now(), kind == "walk" and HIKER_WAIT or BIKE_WAIT
+        if t < (kind == "walk" and next_hiker or next_bike) then return end
+        if kind == "car" then
+            local _, _, za = on_road(s - 60, 1, 0)
+            local _, _, zb = on_road(s + 60, 1, 0)
+            dir = zb > za and 1 or -1 -- the bike goes up
+            if not goes(s, dir) then return end
+        end
+        t += wait[1] + math.random() * (wait[2] - wait[1])
+        if kind == "walk" then next_hiker = t else next_bike = t end
+    elseif kind == "car" then
+        for d = 60, 420, 60 do -- not towards the mountain
+            if wild(s + dir * d) then
+                dir = -dir
+                if not goes(s, dir) or wild(s + dir * 200) then return end
+                break
+            end
+        end
+    end
+    if kind == "walk" and not up and not flag(s, 8) then return end
     local lane = kind == "car" and (math.random() < 0.6 and 1 or 2) or (math.random() < 0.5 and 3 or 4)
     local side = place(s, dir, lane)
     local x, y, _, h = on_road(s, dir, side)
@@ -403,12 +439,17 @@ local function begin(px, py)
         end
     end
     local old
-    while kind == "car" and #pool > 0 and not old do
+    while kind == "car" and not up and #pool > 0 and not old do
         old = table.remove(pool, 1)
         if not exists(old.car) then old = nil end
     end
     busy = { road = k, kind = kind, dir = dir, lane = lane, side = side, s = s, x = x, y = y, z = z, h = h, t = 0, step = "load",
         ped_model = vise.mm3_64(PED_MODELS[seq % #PED_MODELS + 1]), car_model = kind == "car" and vise.mm3_64(CAR_MODELS[seq // 2 % #CAR_MODELS + 1]) or nil }
+    if up then
+        busy.wild = true
+        if kind == "car" then busy.car_model = BIKE end
+        log("on the mountain: %s at %.0f %.0f %.0f", kind == "car" and "a Sanchez" or "a hiker", x, y, z)
+    end
     if old then
         used += 1
         busy.car, busy.ped, busy.step = old.car, old.ped, "again"
@@ -882,6 +923,10 @@ vise.on_tick(function()
         if keep then
             o.x, o.y = x, y
             keep = here and (x - px) ^ 2 + (y - py) ^ 2 < GONE[o.kind] ^ 2 and z > -3
+            if keep and o.car and not o.wild then -- a car that strayed up the mountain goes when nobody looks
+                road_of(o)
+                if wild(o.s or nearest(x, y)) and (unseen(x, y) or (x - px) ^ 2 + (y - py) ^ 2 > 200 ^ 2) then keep = false end
+            end
             if keep and tick - (o.told or -999) > 90 then
                 o.told = tick
                 show(o.ped)

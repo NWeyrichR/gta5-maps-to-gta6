@@ -23,6 +23,12 @@ if (Test-Path -LiteralPath "$V\scripts\$old") { Remove-Item -LiteralPath "$V\scr
 Copy-Item "$from\$new", "$from\vc2vi_npcs.luau", "$from\vc2vi_places.luau" "$V\scripts\" -Force
 if (Test-Path -LiteralPath "$V\scripts\vc2vi_challenges.luau") { Remove-Item -LiteralPath "$V\scripts\vc2vi_challenges.luau" }
 if (Test-Path -LiteralPath "$from\vc2vi_challenges.luau") { Copy-Item "$from\vc2vi_challenges.luau" "$V\scripts\" -Force }
+if (Test-Path -LiteralPath "$V\scripts\vc2vi_police.luau") { Remove-Item -LiteralPath "$V\scripts\vc2vi_police.luau" }
+if (Test-Path -LiteralPath "$from\vc2vi_police.luau") { Copy-Item "$from\vc2vi_police.luau" "$V\scripts\" -Force }
+foreach ($n in "vc2vi_death.luau", "vc2vi_animals.luau") {
+    if (Test-Path -LiteralPath "$V\scripts\$n") { Remove-Item -LiteralPath "$V\scripts\$n" }
+    if (Test-Path -LiteralPath "$from\$n") { Copy-Item "$from\$n" "$V\scripts\" -Force }
+}
 Get-ChildItem -LiteralPath "$V\scripts\lib" -Filter vc2vi_*.luau | Remove-Item
 if (Test-Path -LiteralPath "$from\lib") { Copy-Item "$from\lib\vc2vi_*.luau" "$V\scripts\lib\" }
 Copy-Item "$from\vc2vi_labels.txt", $maptile "$V\plugins\" -Force

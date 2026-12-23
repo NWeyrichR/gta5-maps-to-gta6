@@ -13,7 +13,9 @@ import zdr, area
 ROOT = Path('D:/SANDY')
 SHADER = 0x6D657461 << 32 | 0x3D88F3F5  # "meta" mark (checked at load), joaat("minimap")
 SEA, BUILDING, ROAD, GROUND, TRACK = (bytes.fromhex(c) for c in ('28000028', '00050000', '0a23000a', '28050028', '14280014'))
-GRID = 32
+GRID = 16
+SAND, GREEN, FOREST = (bytes.fromhex(c) for c in ('1e05001e', '0a05000a', '14050014'))   # the stock land colours besides GROUND (grey)
+SHORE = .3   # height of the shoreline
 MAX_ML, MAX_V, MAX_T = 64, 128, 126
 R_TRACK = re.compile(r'railway_track|railwayb?_trk')
 R_DROP = re.compile(r'_props?_|props|decal|trail(?!er)|trk|tarrd|track|wall|roc?ks?|fence|veg|bush|_bb|cover|cloth|haybale|billb|frame|_em_|wire|pipe|sign|cable|culvert|detail|det\d|tree|shad|glue|ovly|puddle|debris|ladder|water')
@@ -95,21 +97,104 @@ def heights(tris):
     return H
 
 
-def ground_tris(H, x0, y0):
-    """Ground cells of one tile, with walls down to the sea along the shore."""
-    n, T = 1024 // GRID, []
-    ok = lambda i, j: (i, j) in H
-    P = lambda i, j: (i * GRID, j * GRID, H[i, j] - 0.6)
-    cell = lambda i, j: all(ok(i + a, j + b) for a in (0, 1) for b in (0, 1))
+def smooth(H, rounds=1):
+    """takes the small bumps out of the ground: every point moves half way to the mean of its neighbours"""
+    for _ in range(rounds):
+        N = {}
+        for (i, j), z in H.items():
+            q = [H[k] for k in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)) if k in H]; N[i, j] = (z + sum(q) / len(q)) / 2 if len(q) == 4 else z
+        H = N
+    return H
+
+
+def slope(H, i, j):
+    """smooth normal of the ground at a grid point"""
+    d = []
+    for a, b in ((1, 0), (0, 1)):
+        p, q = (i + a, j + b), (i - a, j - b); n = (p in H) + (q in H)
+        d.append((H.get(p, H[i, j]) - H.get(q, H[i, j])) / (n * GRID) if n else 0)
+    l = math.sqrt(d[0] ** 2 + d[1] ** 2 + 1); return (-d[0] / l, -d[1] / l, 1 / l)
+
+
+def land_colours(H):
+    """{(i, j): palette cell} from the real colour of the ground (tools/ground_colour.py): green, forest, sand or grey rock"""
+    C = {}
+    for f in (ROOT / 'out/maptile_col').glob('*_*.txt'):
+        for l in open(f):
+            q = l.split()
+            if len(q) == 5: C.setdefault((round(float(q[0]) / 64), round(float(q[1]) / 64)), []).append([float(v) for v in q[2:]])
+    C = {k: [sum(c[m] for c in v) / len(v) for m in range(3)] for k, v in C.items()}; out = {}; B = {}
+    for (i, j) in C:   # wider mean: patches, not speckles
+        q = [C[i + a, j + b] for a in (-1, 0, 1) for b in (-1, 0, 1) if (i + a, j + b) in C]; r, g, b = (sum(c[m] for c in q) / len(q) for m in range(3))
+        light = (r + g + b) / 3; green = (g - (r + b) / 2) / light; warm = (r - b) / light; B[i, j] = (green, warm, light)
+    # Round borders: the colour is smoothed, every point votes for one of the four, and the votes are smoothed again. ground_tris cuts where one vote overtakes another.
+    import numpy as np
+    x0, y0 = min(i for i, _ in H) - 8, min(j for _, j in H) - 8; w, h = max(i for i, _ in H) - x0 + 9, max(j for _, j in H) - y0 + 9
+    F, N = np.zeros((h, w, 3)), np.zeros((h, w, 1))
+    for i, j in H:
+        x, y = i * GRID / 64, j * GRID / 64; a, b = math.floor(x), math.floor(y); u, v = x - a, y - b
+        for k, t in (((a, b), (1 - u) * (1 - v)), ((a + 1, b), u * (1 - v)), ((a, b + 1), (1 - u) * v), ((a + 1, b + 1), u * v)):
+            if k in B: F[j - y0, i - x0] += [c * t for c in B[k]]; N[j - y0, i - x0] += t
+    def blur(A, sigma):
+        k = np.exp(-.5 * (np.arange(-3 * sigma, 3 * sigma + 1) / sigma) ** 2); k /= k.sum()
+        for ax in (0, 1): A = np.apply_along_axis(lambda q: np.convolve(q, k, 'same'), ax, A)
+        return A
+    has = blur(N, COLOUR_BLUR); F = blur(F, COLOUR_BLUR) / np.maximum(has, 1e-6); vote = np.zeros((h, w, 4))
+    for q in range(h):
+        for p in range(w): vote[q, p, COLOURS.index(kind(*F[q, p]) if has[q, p, 0] > .02 else GROUND)] = 1
+    vote = blur(vote, VOTE_BLUR)
+    return {(i, j): tuple(vote[j - y0, i - x0]) for i, j in H}, B
+
+
+COLOURS = (GROUND, SAND, GREEN, FOREST); COLOUR_BLUR, VOTE_BLUR = 2, 4   # in steps of GRID
+
+
+def by_colour(poly):
+    """cuts a flat piece [(point, normal, votes)] along the lines where one colour's vote overtakes another's; neighbours share these lines exactly"""
+    for c in {max(range(4), key=lambda k: v[2][k]) for v in poly} | ({k for k in range(4) if any(v[2][k] > .3 for v in poly)}):
+        W = poly
+        for d in range(4):
+            if d == c: continue
+            V, W = W, []
+            for k in range(len(V)):
+                a, b = V[k - 1], V[k]; da, db = a[2][c] - a[2][d], b[2][c] - b[2][d]; ina, inb = da > 0 or da == 0 and c < d, db > 0 or db == 0 and c < d
+                if ina != inb: f = da / (da - db); W.append(tuple(tuple(a[q][m] + (b[q][m] - a[q][m]) * f for m in range(len(a[q]))) for q in range(3)))
+                if inb: W.append(b)
+            if len(W) < 3: break
+        if len(W) >= 3: yield COLOURS[c], W
+
+
+def kind(green, warm, light):
+    return (FOREST if light < .27 else GREEN) if green > GREEN_FROM else SAND if warm > SAND_FROM else GROUND
+GREEN_FROM, SAND_FROM = .035, .30
+
+
+def ground_tris(H, x0, y0, cells):
+    """Ground of one tile: smooth normals, cut along the borders of the colours and the shoreline. H goes on under the lake where the bed is known. [((p, p, p), cell, (n, n, n))]"""
+    n, T = 1024 // GRID, []; NR = {}
+    def P(i, j):
+        if (i, j) not in NR: NR[i, j] = slope(H, i, j)
+        return (i * GRID, j * GRID, H[i, j] - .6), NR[i, j], cells.get((i, j)) or near(i, j)
+    def near(i, j):   # points of the bed have no colour of their own
+        q = [cells[k] for k in ((i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)) if k in cells]
+        return tuple(sum(v) / len(q) for v in zip(*q)) if q else (1., 0., 0., 0.)
+    ok = lambda i, j: all((i + a, j + b) in H for a in (0, 1) for b in (0, 1)); level = SHORE - .6
     for i in range(x0 // GRID, x0 // GRID + n):
         for j in range(y0 // GRID, y0 // GRID + n):
-            if not cell(i, j): continue
-            a, b, c, d = P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)
-            T += [(a, b, c), (a, c, d)]
-            for (di, dj), (p, q) in (((0, -1), (a, b)), ((1, 0), (b, c)), ((0, 1), (c, d)), ((-1, 0), (d, a))):
-                if not cell(i + di, j + dj):
-                    p0, q0 = (p[0], p[1], -2.0), (q[0], q[1], -2.0)
-                    T += [(p0, q0, q), (p0, q, p)]
+            if not ok(i, j): continue
+            q = [P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1)]; tri = ((0, 1, 2), (0, 2, 3)) if abs(q[0][0][2] - q[2][0][2]) <= abs(q[1][0][2] - q[3][0][2]) else ((0, 1, 3), (1, 2, 3))
+            for t in tri:
+                V = [q[k] for k in t]; W = []
+                for k in range(3):   # keep what is above the shoreline
+                    a, b = V[k - 1], V[k]; da, db = a[0][2] - level, b[0][2] - level
+                    if (da > 0) != (db > 0): f = da / (da - db); W.append(tuple(tuple(a[q][m] + (b[q][m] - a[q][m]) * f for m in range(len(a[q]))) for q in range(3)))
+                    if db > 0: W.append(b)
+                if len(W) < 3: continue
+                for cell, W in list(by_colour(W)):
+                    for k in range(1, len(W) - 1): T.append(((W[0][0], W[k][0], W[k + 1][0]), cell, (W[0][1], W[k][1], W[k + 1][1])))
+            for (di, dj), (a, b) in (((0, -1), (0, 1)), ((1, 0), (1, 2)), ((0, 1), (2, 3)), ((-1, 0), (3, 0))):   # the edge of the map: a wall down to the sea
+                if not ok(i + di, j + dj) and q[a][0][2] > level and q[b][0][2] > level:
+                    p, r = q[a][0], q[b][0]; cell = COLOURS[max(range(4), key=lambda k: q[a][2][k])]; p0, r0 = (*p[:2], -2.0), (*r[:2], -2.0); T += [((p0, r0, r), cell), ((p0, r, p), cell)]
     return T
 
 
@@ -222,12 +307,13 @@ def file_page(tile):
 def make_parts(soup, codes):
     """[(vertices, triangles)], 64 meshlets each at most as in the stock tiles"""
     parts, V, T, idx = [], [], [], {}
-    for t, cell in soup:
+    for t, cell, *own in soup:
         n = normal(t)
         if not n or n[2] < -0.05: continue
         if len(T) >= 4800 or len(V) > 6600: parts.append((V, T)); V, T, idx = [], [], {}
-        c = code_of(codes, n); r = []
-        for p in t:
+        flat = code_of(codes, n); r = []
+        for m, p in enumerate(t):
+            c = code_of(codes, own[0][m]) if own else flat
             k = (round(p[0], 1), round(p[1], 1), round(p[2], 1), c, cell)
             if k not in idx: idx[k] = len(V); V.append((k[:3], b'\xff' * 4, c, cell))
             r.append(idx[k])
@@ -314,6 +400,35 @@ def tile_name(x0, y0, layer):
     return 'minimap_%s%02d%s%02d_3d01_%s_std' % ('n' if j >= 0 else 's', j + 1 if j >= 0 else -j, 'e' if i >= 0 else 'w', i + 1 if i >= 0 else -i, layer)
 
 
+def ground():
+    """heights, colours and the waterline of the whole map"""
+    keep = ROOT / f'out/maptile_col/heights{GRID}.pkl'; src = max(f.stat().st_mtime for f in (ROOT / 'extract').glob('lod?/mesh.txt'))   # reading the meshes takes minutes
+    if keep.exists() and keep.stat().st_mtime > src: lod, log, bed = pickle.load(open(keep, 'rb')); lod['road'] = road_ribbons()
+    else:
+        lod, log = load_lod(); bed = heights([t for t in lod['ground'] if (normal(t) or (0, 0, 0))[2] > .35]); lod = {k: v for k, v in lod.items() if k != 'ground'}
+        pickle.dump((lod, log, bed), open(keep, 'wb'))
+    H = dict(bed)
+    land = {(int(a), int(b)) for a, b in re.findall(r'vc2vi_ss_(-?\d+)_m(\d+)', ' '.join(f.name for f in (ROOT / 'out/ny/tiles').iterdir()))} | {tuple(map(int, l.split())) for l in open(ROOT / 'out/ny/tiles_core.txt')}
+    land = {(a, abs(b)) for a, b in land}
+    on_land = lambda i, j: any(((i * GRID + a + 800) // 200, -((j * GRID + b - 9350) // 200)) in land for a in (-1, 1) for b in (-1, 1))
+    H = {k: z for k, z in H.items() if on_land(*k) and z > SHORE}   # below 0 is the lake: GTA VI's own sea shows there
+    wet = {k for k, z in bed.items() if z <= SHORE} | {k for k in lake() if k not in bed}
+    for _ in range(16):                                                       # holes (under houses, the bank, the river): from the points around
+        near = collections.defaultdict(list)
+        for (i, j), z in H.items():
+            for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                if (i + a, j + b) not in H and (i + a, j + b) not in wet and on_land(i + a, j + b): near[i + a, j + b].append(z)
+        H.update({k: min(v) - 2 for k, v in near.items() if len(v) > 1})             # lower, so bridges stay on top
+    H = smooth(H, 2); cells, _ = land_colours(H)
+    W = dict(H)                                                              # with the bed next to the shore, for a clean waterline
+    for i, j in list(H):
+        for a in (-1, 0, 1):
+            for b in (-1, 0, 1):
+                k = (i + a, j + b)
+                if k not in W and k in wet: W[k] = min(bed.get(k, -1), SHORE - .4)
+    return lod, log, H, W, cells, on_land, land
+
+
 def main():
     """One file per sea tile under the island: its own water + maptile_3d01_terrain/routes/buildings_std in the same dictionary.
     The game asks each layer for its own file (minimap_n05e05_3d01_terrain_std ...): files under new names are registered too late
@@ -321,19 +436,8 @@ def main():
     out = Path(sys.argv[1]); out.mkdir(parents=True, exist_ok=True)
     mem = pickle.load(open(ROOT / 'extract/maptile/mem.pkl', 'rb')); codes = normal_codes(mem)
     sea = pickle.load(open(ROOT / 'extract/maptile/sea.pkl', 'rb')); donor = mem[423]
-    lod, log = load_lod(); H = heights([t for t in lod['ground'] if (normal(t) or (0, 0, 0))[2] > .35])
-    land = {(int(a), int(b)) for a, b in re.findall(r'vc2vi_ss_(-?\d+)_m(\d+)', ' '.join(f.name for f in (ROOT / 'out/ny/tiles').iterdir()))} | {tuple(map(int, l.split())) for l in open(ROOT / 'out/ny/tiles_core.txt')}
-    land = {(a, abs(b)) for a, b in land}
-    on_land = lambda i, j: any(((i * GRID + a + 800) // 200, -((j * GRID + b - 9350) // 200)) in land for a in (-1, 1) for b in (-1, 1))
-    H = {k: z for k, z in H.items() if on_land(*k) and z > .3}   # below 0 is the lake: GTA VI's own sea shows there
-    bed = heights([t for t in lod['ground'] if (normal(t) or (0, 0, 0))[2] > .35])
-    wet = {k for k, z in bed.items() if z <= .3} | {k for k in lake() if k not in bed}
-    for _ in range(8):                                                       # holes (under houses, the bank, the river): from the points around
-        near = collections.defaultdict(list)
-        for (i, j), z in H.items():
-            for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                if (i + a, j + b) not in H and (i + a, j + b) not in wet and on_land(i + a, j + b): near[i + a, j + b].append(z)
-        H.update({k: min(v) - 2 for k, v in near.items() if len(v) > 1})             # lower, so bridges stay on top
+    lod, log, H, W, cells, on_land, land = ground()
+    print(collections.Counter(COLOURS[max(range(4), key=lambda k: c[k])].hex() for c in cells.values()))
     print({k: len(v) for k, v in lod.items()}, 'pieces left out', len(log[None]), 'ground points', len(H))
     if '-v' in sys.argv: print({str(k): sorted(set(v)) for k, v in log.items() if k in (None, 'build')})
     def top(x, y):  # height of the map's ground at a point: roads must lie on it, not under it
@@ -348,7 +452,7 @@ def main():
             x, y = (math.floor(sum(p[a] for p in t) / 3072) * 1024 for a in (0, 1))
             if all((int((p[0] + 800) // 200), int((9350 - p[1]) // 200) + 1) in land or on_land(math.floor(p[0] / GRID), math.floor(p[1] / GRID)) for p in t): by[x, y]['maptile_3d01_%s_std' % layer].append((drape(t, d) if k == 'road' else lift(t, d), cell))
     for x, y in sorted({(i * GRID // 1024 * 1024, j * GRID // 1024 * 1024) for i, j in H}):
-        by[x, y]['maptile_3d01_terrain_std'] = [(t, GROUND) for t in ground_tris(H, x, y)]
+        by[x, y]['maptile_3d01_terrain_std'] = ground_tris(W, x, y, cells)
     if '--swatch' in sys.argv:
         L = by[3072, 3072]['maptile_3d01_terrain_std']
         for k, c in enumerate(SWATCH.split()):

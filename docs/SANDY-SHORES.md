@@ -18,7 +18,9 @@ GTA VI position = GTA V position + (2400, 150, -30). The playable part is x 2000
 
 It lies on the same piece of sea as North Yankton, so only one of the two can be loaded. `use_map.ps1 sandy` or `use_map.ps1 yankton` chooses it, with the game closed.
 
-## The lake is GTA VI's own sea
+## The lake was GTA VI's own sea at first
+
+Replaced: the lake is now water of its own, see [Water](WATER.md). This is how the first version worked.
 
 GTA V keeps the Alamo Sea at height 30, so the map was moved down by exactly 30 m: the lake bed and the shore are ours, and the water between them is GTA VI's ocean at height 0.
 Swimming, reflections, transparency and caustics come from the game. Nothing had to be converted: GTA V's water quads and river shaders are skipped.

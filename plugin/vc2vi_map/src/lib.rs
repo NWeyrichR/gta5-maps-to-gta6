@@ -515,6 +515,116 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
     slots.iter().filter(|s| one(**s).is_some()).count()
 }
 
+// ---- water ----
+// The water of the world is one table, as in GTA V (CWaterQuad): rectangles and right triangles of one height in a grid of
+// 512 m cells. The game draws it, people swim in it and boats float on it, at any height. vc2vi_waterquads.txt
+// (tools/make_water.py): "hole x0 y0 x1 y1" takes the stock sea away, "quad ..." adds a piece.
+const WATER_TABLE: usize = 0x92D_B3B0; // pointer to: +0 the pieces, +0x140 the cells: 60 columns x 68 rows of 12 bytes {i16 count, i16 first, ...}
+const WATER_CELLS: usize = 0x140;
+const PIECE: usize = 0x2C; // i16 x0 y0 x1 y1, +8 four opacities, +0x10 slope and offset of a triangle, +0x18 height, +0x1C type, +0x20 02020202, +0x29 flags
+type Piece = [u8; PIECE];
+struct Water {
+    holes: Vec<[i32; 4]>,
+    pieces: Vec<Piece>,
+}
+fn area_of(p: &Piece) -> [i32; 4] {
+    [0, 2, 4, 6].map(|k| i16::from_le_bytes([p[k], p[k + 1]]) as i32)
+}
+fn with_area(p: &Piece, a: [i32; 4]) -> Piece {
+    let mut p = *p;
+    for k in 0..4 {
+        p[2 * k..2 * k + 2].copy_from_slice(&(a[k] as i16).to_le_bytes());
+    }
+    p
+}
+fn load_water(dir: &PathBuf) -> Water {
+    let mut w = Water { holes: Vec::new(), pieces: Vec::new() };
+    for line in std::fs::read_to_string(dir.join("vc2vi_waterquads.txt")).unwrap_or_default().lines() {
+        let q: Vec<&str> = line.split_whitespace().collect();
+        let v: Vec<f32> = q.iter().skip(1).filter_map(|t| t.parse().ok()).collect();
+        match q.first() {
+            Some(&"hole") if v.len() == 4 => w.holes.push([v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32]),
+            Some(&"quad") if v.len() == 13 => {
+                let mut p = with_area(&[0; PIECE], [v[0] as i32, v[1] as i32, v[2] as i32, v[3] as i32]);
+                for k in 0..4 {
+                    p[8 + k] = v[8 + k] as u8;
+                }
+                p[0x10..0x14].copy_from_slice(&v[5].to_le_bytes());
+                p[0x14..0x18].copy_from_slice(&v[6].to_le_bytes());
+                p[0x18..0x1C].copy_from_slice(&v[7].to_le_bytes());
+                p[0x1C] = v[4] as u8;
+                p[0x20..0x24].fill(2);
+                p[0x29] = u8::from_str_radix(q[13], 16).unwrap_or(0x41);
+                w.pieces.push(p);
+            }
+            _ => {}
+        }
+    }
+    w
+}
+/// What is left of a stock piece when the rectangle `h` is cut out of it.
+fn cut_out(p: &Piece, h: &[i32; 4]) -> Vec<Piece> {
+    let a = area_of(p);
+    let b = [a[0].max(h[0]), a[1].max(h[1]), a[2].min(h[2]), a[3].min(h[3])];
+    if b[0] >= b[2] || b[1] >= b[3] {
+        return vec![*p];
+    }
+    if p[0x1C] != 0 {
+        return if b == a { vec![] } else { vec![*p] }; // a triangle goes only as a whole
+    }
+    [[a[0], a[1], b[0], a[3]], [b[2], a[1], a[2], a[3]], [b[0], a[1], b[2], b[1]], [b[0], b[3], b[2], a[3]]]
+        .iter()
+        .filter(|r| r[0] < r[2] && r[1] < r[3])
+        .map(|r| with_area(p, *r))
+        .collect()
+}
+/// Gives the game its table with our water in it. `mine` is the list made last time. Returns the number of cells changed.
+fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
+    let table = ptr(base + WATER_TABLE)?;
+    let (old, cells) = (ptr(table)?, table + WATER_CELLS);
+    if old == *mine || water.pieces.is_empty() || !readable(cells, 60 * 68 * 12) || !writable(table, 8) {
+        return None;
+    }
+    let cell = |c: usize| -> (i32, i32) { unsafe { (((cells + 12 * c) as *const i16).read_unaligned() as i32, ((cells + 12 * c + 2) as *const i16).read_unaligned() as i32) } };
+    let total = (0..60 * 68).map(cell).filter(|c| c.0 > 0).map(|c| c.0 + c.1).max()? as usize;
+    if !(1000..30000).contains(&total) || !readable(old, total * PIECE) {
+        return None;
+    }
+    let mut all: Vec<Piece> = unsafe { std::slice::from_raw_parts(old as *const Piece, total) }.to_vec();
+    let mut changed = Vec::new();
+    for c in 0..60 * 68 {
+        let (x, y) = ((c / 68) as i32 * 512 - 19456, (c % 68) as i32 * 512 - 17408);
+        let ours: Vec<Piece> = water.pieces.iter().filter(|p| { let a = area_of(p); a[0] >= x && a[2] <= x + 512 && a[1] >= y && a[3] <= y + 512 }).copied().collect();
+        let holed = water.holes.iter().any(|h| h[0] < x + 512 && h[2] > x && h[1] < y + 512 && h[3] > y);
+        if !holed && ours.is_empty() {
+            continue;
+        }
+        let (count, first) = cell(c);
+        let mut left: Vec<Piece> = if count > 0 && first >= 0 { all[first as usize..(first + count) as usize].to_vec() } else { Vec::new() };
+        for h in &water.holes {
+            left = left.iter().flat_map(|p| cut_out(p, h)).collect();
+        }
+        left.extend(ours);
+        changed.push((c, left.len() as i16, all.len() as i16));
+        all.extend(left);
+    }
+    if all.len() > 32000 || changed.iter().any(|(c, ..)| !writable(cells + 12 * c, 4)) {
+        return None;
+    }
+    all.extend([[0; PIECE]; 16]);
+    let new = Box::leak(all.into_boxed_slice()).as_ptr() as usize;
+    unsafe {
+        // the list first: the old cells are right for both lists
+        (table as *mut usize).write_volatile(new);
+        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+        for (c, count, first) in &changed {
+            ((cells + 12 * c) as *mut u32).write_volatile(*count as u16 as u32 | (*first as u16 as u32) << 16);
+        }
+    }
+    *mine = new;
+    Some(changed.len())
+}
+
 // ---- Leonida out of sight ----
 // The store holds, for every stock map file, the box of what is in it and the distance (squared, from the centre) up to which it is loaded.
 // The maps that reach the ported area are what shows Leonida from there: their distance is cut to where that area begins. For whoever is in
@@ -587,7 +697,11 @@ static DEAD_AT: AtomicU64 = AtomicU64::new(0);
 unsafe extern "system" fn set_health(call: *const *const u64) {
     match *(*call).add(2) as u32 {
         IS_DEAD => return DEAD_AT.store(GetTickCount64(), Relaxed),
-        ON_OUR_MAP => return HERE_AT.store(GetTickCount64(), Relaxed),
+        ON_OUR_MAP => {
+            HERE_AT.store(GetTickCount64(), Relaxed);
+            make_areas();
+            return put_roads();
+        }
         _ => {}
     }
     let go: extern "system" fn(*const *const u64) = std::mem::transmute(WAY_ON.load(Relaxed));
@@ -624,6 +738,329 @@ unsafe fn lead(base: usize, rva: usize, first: &[u8], to: usize, way_on: &Atomic
 
 // ---- NO DEADLY BORDER ----
 // Effects on an entity: list + 0x1C = count, entries of 0x78 from +0x20, the definition at +0x38 of an entry (valid with bit 0 at +0x70); bit 2 at +0xC0 of it kills at once.
+// ---- the name plate above the minimap ----
+// The game shows it by itself when the player enters a script area that has a name part of type 9. So each of our places
+// becomes a script area, made with the game's own functions: one preset with the name part, one sphere, one area.
+// vc2vi_areas.txt: x y z radius name. Where areas overlap, the smallest one gives the name.
+const AREA_CREATE: usize = 0x3C1_8BB0; // handlers of MISC::_CREATE_SCRIPT_AREA (id, shape) and MISC::_APPLY_PRESET_TO_SCRIPT_AREA (id, preset)
+const AREA_PRESET: usize = 0x3C1_8850;
+const AREA_SHAPE: usize = 0x3C1_A860; // MISC::_SET_SCRIPT_AREA_SHAPE (id, shape)
+const AREA_FIND: usize = 0x4F1_F810; // (id) -> area or 0
+const PRESETS: usize = 0xAB5_D1F8; // u32 capacity (a power of two), u32 used, +8 slots {u32 key, u32, parts, u16 count, u16 capacity, u32}
+const NAME_PART: usize = 0x653_F780; // its vtable; +8 text key of the name, +0xC of the description, +0x20 type
+const DISTRICT: u32 = 9;
+const SPHERE: u32 = 0xD6B1_6E1E;
+#[repr(C, align(16))]
+struct Area {
+    // The game reads the centre with an aligned load, so the shape starts 8 bytes in.
+    _pad: u64,
+    shape: usize, // -> kind; the game takes the hash at +0x18 of what it points to
+    centre: [f32; 4],
+    radius: f32,
+    _pad2: [u32; 3],
+    kind: [u32; 8],
+    part: [u64; 6],
+    parts: usize, // the list of the preset: one part
+    id: u32,
+}
+static AREAS: std::sync::OnceLock<(usize, Vec<&'static mut Area>)> = std::sync::OnceLock::new();
+static AREAS_MADE: AtomicUsize = AtomicUsize::new(0);
+static TEXTS_IN: AtomicUsize = AtomicUsize::new(0); // 1 when the words are in the game's text tables
+
+/// The places of vc2vi_areas.txt. Their words are added to `names` (without a label on the map).
+fn load_areas(dir: &PathBuf, base: usize, names: &mut Vec<Name>) -> Vec<&'static mut Area> {
+    let mut out = Vec::new();
+    for line in std::fs::read_to_string(dir.join("vc2vi_areas.txt")).unwrap_or_default().lines() {
+        let f: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
+        if f.len() < 5 {
+            continue;
+        }
+        let (Ok(x), Ok(y), Ok(z), Ok(radius)) = (f[0].parse(), f[1].parse(), f[2].parse(), f[3].parse()) else { continue };
+        let words = f[4..].join(" ");
+        let key = joaat(&format!("vc2vi_map_{words}"));
+        if !names.iter().any(|n| n.key == key) {
+            let words = Box::leak(format!("{words}\0").into_bytes().into_boxed_slice()).as_ptr() as usize;
+            names.push(Name { style: 0, at: [x, y, z], key, record: 0, words });
+        }
+        let a = Box::leak(Box::new(Area {
+            _pad: 0,
+            shape: 0,
+            centre: [x, y, z, 0.0],
+            radius,
+            _pad2: [0; 3],
+            kind: [0, 0, 0, 0, 0, 0, SPHERE, 0],
+            part: [(base + NAME_PART) as u64, key as u64, 0, 0, DISTRICT as u64, 0],
+            parts: 0,
+            id: joaat(&format!("vc2vi_area_{}", out.len())),
+        }));
+        a.shape = a.kind.as_ptr() as usize;
+        a.parts = a.part.as_ptr() as usize;
+        out.push(a);
+    }
+    out
+}
+/// Our preset in the game's table; true if it is there.
+fn add_preset(base: usize, a: &Area) -> bool {
+    add_preset_of(base, a.id, &a.parts as *const usize as usize, 1)
+}
+fn add_preset_of(base: usize, id: u32, list: usize, count: u16) -> bool {
+    let (Some(cap), Some(used), Some(slots)) = (get::<u32>(base + PRESETS), get::<u32>(base + PRESETS + 4), ptr(base + PRESETS + 8)) else { return false };
+    if !cap.is_power_of_two() || !(256..65536).contains(&cap) || used > cap / 4 * 3 || !writable(slots, 24) {
+        return false;
+    }
+    let mut i = id & (cap - 1);
+    loop {
+        let at = slots + 24 * i as usize;
+        match get::<u32>(at) {
+            Some(k) if k == id => return true,
+            Some(0) => {
+                if !writable(at, 24) {
+                    return false;
+                }
+                unsafe {
+                    ((at + 8) as *mut usize).write_volatile(list);
+                    ((at + 16) as *mut u64).write_volatile(count as u64 | (count as u64) << 16);
+                    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+                    (at as *mut u32).write_volatile(id);
+                    ((base + PRESETS + 4) as *mut u32).write_volatile(used + 1);
+                }
+                return true;
+            }
+            Some(_) => i = (i + 1) & (cap - 1),
+            None => return false,
+        }
+    }
+}
+/// Runs in the game's script thread, twice a second while the player is on our map. Areas that are there are left alone;
+/// after a new session they are made again.
+unsafe fn make_areas() {
+    let Some((base, areas)) = AREAS.get() else { return };
+    make_law(*base);
+    if TEXTS_IN.load(Relaxed) == 0 {
+        return;
+    }
+    let find: extern "system" fn(u32) -> usize = std::mem::transmute(base + AREA_FIND);
+    let native = |rva: usize, args: [u64; 2]| -> u64 {
+        let mut back = [0u64; 4];
+        let call: (*const u64, *mut u64, u64) = (args.as_ptr(), back.as_mut_ptr(), 2);
+        let raw = [call.0 as u64, call.1 as u64, call.2, 0];
+        let go: extern "system" fn(*const u64) = std::mem::transmute(base + rva);
+        go(raw.as_ptr());
+        std::ptr::read_volatile(&back[0])
+    };
+    for a in areas.iter() {
+        if find(a.id) != 0 || !add_preset(*base, a) {
+            continue;
+        }
+        if native(AREA_CREATE, [a.id as u64, &a.shape as *const usize as u64]) as u32 == a.id && native(AREA_PRESET, [a.id as u64, a.id as u64]) & 1 == 1 {
+            AREAS_MADE.fetch_add(1, Relaxed);
+        }
+    }
+}
+
+// ---- WHOSE LAND IT IS ----
+// Police, traffic and people on foot all depend on the script area the player is in: a part of kind 0x67 names the police force
+// (no such part: LAW::_GET_JURISDICTION_AT_COORDS gives 0 and a wanted level cannot even be set), 0x9B and 0x9C come with it in all 26 areas that have one.
+// vc2vi_law.txt: "x y z radius id kind": a sphere over the ported map that gets the part `kind` of the stock area `id` (both hexadecimal).
+// Without a kind the stock area itself moves here (MISC::_SET_SCRIPT_AREA_SHAPE), with its number: a police force is looked up by the number of its area.
+// The game makes its own copy of a part. The file is read again while the game runs: new lines at its end are added.
+struct Law {
+    area: Box<Area>,
+    from: u32,
+    kind: u32,
+    list: usize, // the preset's list: this one part
+}
+static LAW: std::sync::Mutex<Vec<Box<Law>>> = std::sync::Mutex::new(Vec::new());
+static LAW_MADE: AtomicUsize = AtomicUsize::new(0);
+fn load_law(dir: &PathBuf, out: &mut Vec<Box<Law>>) {
+    let text = std::fs::read_to_string(dir.join("vc2vi_law.txt")).unwrap_or_default();
+    for line in text.lines().filter(|l| !l.starts_with('#')).skip(out.len()) {
+        let q: Vec<&str> = line.split_whitespace().collect();
+        let v: Vec<f32> = q.iter().take(4).filter_map(|t| t.parse().ok()).collect();
+        let hex = |k: usize| q.get(k).and_then(|t| u32::from_str_radix(t, 16).ok());
+        let (4, Some(from)) = (v.len(), hex(4)) else { return };
+        let kind = hex(5).unwrap_or(0);
+        let mut a = Box::new(Area { _pad: 0, shape: 0, centre: [v[0], v[1], v[2], 0.0], radius: v[3], _pad2: [0; 3], kind: [0, 0, 0, 0, 0, 0, SPHERE, 0], part: [0; 6], parts: 0, id: 0x5C2B_2000 + out.len() as u32 });
+        a.shape = a.kind.as_ptr() as usize;
+        out.push(Box::new(Law { area: a, from, kind, list: 0 })); // boxed: the game keeps the address of `list`
+    }
+}
+/// The number of a part's kind: what the function at +0x20 of its table returns (mov eax, kind).
+fn kind_of(part: usize) -> Option<u32> {
+    let mut f = get::<usize>(get::<usize>(part)? + 0x20)?;
+    for _ in 0..4 {
+        match get::<u8>(f)? {
+            0xE9 => f = (f as i64 + 5 + get::<i32>(f + 1)? as i64) as usize,
+            0xB8 => return get::<u32>(f + 1),
+            _ => return None,
+        }
+    }
+    None
+}
+unsafe fn make_law(base: usize) {
+    let Ok(mut laws) = LAW.lock() else { return };
+    let dir = here();
+    load_law(&dir, &mut laws);
+    let find: extern "system" fn(u32) -> usize = std::mem::transmute(base + AREA_FIND);
+    for l in laws.iter_mut() {
+        let stock = find(l.from);
+        if stock == 0 {
+            continue;
+        }
+        if l.kind == 0 {
+            let at = |o: usize| ptr(stock + 0x18).and_then(|shape| get::<f32>(shape + o));
+            if at(0x10) == Some(l.area.centre[0]) && at(0x14) == Some(l.area.centre[1]) && at(0x20) == Some(l.area.radius) {
+                continue; // it is here
+            }
+            let args = [l.from as u64, &l.area.shape as *const usize as u64];
+            let mut back = [0u64; 4];
+            let raw = [args.as_ptr() as u64, back.as_mut_ptr() as u64, 2, 0];
+            let go: extern "system" fn(*const u64) = std::mem::transmute(base + AREA_SHAPE);
+            log(&dir, &format!("area {:08x} ...", l.from)); // before the call: a crash inside it leaves this as the last line
+            if !writable(stock + 0x18, 8) {
+                continue;
+            }
+            // The game frees the shape an area had. This one lies inside a file of the game and cannot be freed (that closes the game), so it is taken off first.
+            ((stock + 0x18) as *mut usize).write_volatile(0);
+            go(raw.as_ptr());
+            log(&dir, "... moved to our land");
+            continue;
+        }
+        if find(l.area.id) != 0 {
+            continue;
+        }
+        if l.list == 0 {
+            let (Some(n), Some(parts)) = (get::<u32>(stock + 0x24), ptr(stock + 0x28)) else { continue };
+            l.list = (0..n.min(32) as usize).filter_map(|k| ptr(parts + 8 * k)).find(|p| kind_of(*p) == Some(l.kind)).unwrap_or(0);
+        }
+        if l.list == 0 || !add_preset_of(base, l.area.id, &l.list as *const usize as usize, 1) {
+            continue;
+        }
+        log(&dir, &format!("part {:x} of area {:08x} ...", l.kind, l.from)); // written before the call: the last line of a crash names the part
+        let native = |rva: usize, args: [u64; 2]| -> u64 {
+            let mut back = [0u64; 4];
+            let raw = [args.as_ptr() as u64, back.as_mut_ptr() as u64, 2, 0];
+            let go: extern "system" fn(*const u64) = std::mem::transmute(base + rva);
+            go(raw.as_ptr());
+            std::ptr::read_volatile(&back[0])
+        };
+        let made = native(AREA_CREATE, [l.area.id as u64, &l.area.shape as *const usize as u64]) as u32 == l.area.id && native(AREA_PRESET, [l.area.id as u64, l.area.id as u64]) & 1 == 1;
+        log(&dir, if made { "... given to our land" } else { "... refused" });
+        LAW_MADE.fetch_add(made as usize, Relaxed);
+    }
+}
+
+// ---- ROADS ----
+// The network the game's own drivers, police, ambulances and GPS read: squares of 512 m ("regions"), found through one pointer each.
+// The game loads and takes away only the regions in its list of files (made once, at the start); the numbers we use are taken out of that list,
+// so ours stay. Leaving the whole package of road files out closes the game. vc2vi_roads.bin is written by tools/make_roads.py.
+const ROADS: usize = 0xA9E_88C0; // pointer to the manager; its regions are at +0xC30
+const REGION: usize = 0xC30;
+const NODES_NEW: (usize, &[u8]) = (0x552_CFD0, &[0x41, 0x56, 0x56, 0x57, 0x55, 0x53]); // what the game calls for a region it has just loaded: (manager, nodes, count)
+const REGION_NEW: (usize, &[u8]) = (0x170_24F0, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54]); // and then (manager, number)
+static ROADS_IN: AtomicUsize = AtomicUsize::new(0);
+static ROADS_TAKEN: AtomicUsize = AtomicUsize::new(0);
+#[repr(C, align(16))]
+struct Region {
+    lists: [(usize, u16, u16, u32); 6], // nodes, links, and four that may be empty; in all 0x68 bytes
+    rest: [usize; 2],
+}
+struct Road {
+    id: u32,
+    count: u16,
+    region: Box<Region>,
+}
+static ROAD: std::sync::OnceLock<(usize, Vec<Road>)> = std::sync::OnceLock::new();
+fn load_roads(base: usize, dir: &PathBuf) -> usize {
+    let Ok(file) = std::fs::read(dir.join("vc2vi_roads.bin")) else { return 0 };
+    let same = |f: (usize, &[u8])| (0..f.1.len()).all(|k| get::<u8>(base + f.0 + k) == Some(f.1[k]));
+    if !same(NODES_NEW) || !same(REGION_NEW) {
+        log(dir, "roads: the game's functions look different, left out");
+        return 0;
+    }
+    let mut at = 4;
+    let mut roads = Vec::new();
+    let word = |at: usize| file.get(at..at + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let keep = |from: usize, len: usize| -> Option<usize> {
+        let mut own = vec![0u128; len / 16 + 2].into_boxed_slice();
+        unsafe { std::ptr::copy_nonoverlapping(file.get(from..from + len)?.as_ptr(), own.as_mut_ptr() as *mut u8, len) };
+        Some(Box::leak(own).as_ptr() as usize)
+    };
+    for _ in 0..word(0).unwrap_or(0) {
+        let (Some(id), Some(n), Some(l)) = (word(at), word(at + 4), word(at + 8)) else { break };
+        let (Some(nodes), Some(links)) = (keep(at + 12, n * 0x34), keep(at + 12 + n * 0x34, l * 0x20)) else { break };
+        at += 12 + n * 0x34 + l * 0x20;
+        if id >= 4800 || n > 65000 || l > 65000 {
+            break;
+        }
+        let mut region = Box::new(Region { lists: [(0, 0, 0, 0); 6], rest: [0; 2] });
+        region.lists[0] = (nodes, n as u16, n as u16, 0);
+        region.lists[1] = (links, l as u16, l as u16, 0);
+        roads.push(Road { id: id as u32, count: n as u16, region });
+    }
+    let n = roads.len();
+    let _ = ROAD.set((base, roads));
+    n
+}
+const ROAD_FILE: usize = 0x12_B548; // per region the number of its file, NO_FILE without one
+const ROAD_LIST: usize = 0x13_004C; // count, then at +4 a pointer to the entries (0x14 bytes, number of the region at +4)
+unsafe fn free_roads(manager: usize, roads: &[Road]) -> usize {
+    let (Some(n), Some(list)) = (get::<u32>(manager + ROAD_LIST), ptr(manager + ROAD_LIST + 4)) else { return 0 };
+    let n = n as usize;
+    if n == 0 || n > 4800 || !writable(list, n * 0x14) || !writable(manager + ROAD_FILE, 4 * 4800) {
+        return 0;
+    }
+    let all = std::slice::from_raw_parts_mut(list as *mut [u32; 5], n);
+    let mut kept = 0;
+    for k in 0..n {
+        let e = all[k];
+        if roads.iter().any(|r| r.id == e[1]) {
+            ((manager + ROAD_FILE + 4 * e[1] as usize) as *mut u32).write_volatile(NO_FILE);
+        } else {
+            all[kept] = e;
+            kept += 1;
+        }
+    }
+    ((manager + ROAD_LIST) as *mut u32).write_volatile(kept as u32);
+    n - kept
+}
+/// In the game's own thread, every half second on our map: every region of ours that is not in place is put there as the game does it.
+unsafe fn put_roads() {
+    let Some((base, roads)) = ROAD.get() else { return };
+    let Some(manager) = ptr(base + ROADS) else { return };
+    if !writable(manager + REGION, 8 * 4800) {
+        return;
+    }
+    let freed = free_roads(manager, roads);
+    if freed > 0 {
+        log(&here(), &format!("{freed} road region(s) of the game taken off its list"));
+    }
+    let nodes_new: extern "system" fn(usize, usize, u32) = std::mem::transmute(base + NODES_NEW.0);
+    let region_new: extern "system" fn(usize, i32) = std::mem::transmute(base + REGION_NEW.0);
+    let mut new = Vec::new();
+    if ROADS_IN.load(Relaxed) == 0 {
+        log(&here(), "roads: the first ones go in ...");
+    }
+    for r in roads.iter() {
+        let cell = (manager + REGION + 8 * r.id as usize) as *mut usize;
+        let ours = &*r.region as *const Region as usize;
+        let there = cell.read_volatile();
+        if there == ours {
+            continue;
+        }
+        if there != 0 {
+            ROADS_TAKEN.fetch_or(1 << (r.id % 60), Relaxed); // the game's own region lies there: ours takes its place
+        }
+        cell.write_volatile(ours);
+        nodes_new(manager, r.region.lists[0].0, r.count as u32);
+        new.push(r.id);
+    }
+    for id in &new {
+        region_new(manager, *id as i32); // after all are in place: roads lead from one into the next
+    }
+    ROADS_IN.fetch_add(new.len(), Relaxed);
+}
+
 const BORDER: u32 = 0x5595_784F; // at +0x1C of the entry: what the border of the map sends after 61 s outside; any other death goes on
 const DEADLY: (usize, &[u8]) = (0x4BC_3070, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54]);
 static DEADLY_ON: AtomicUsize = AtomicUsize::new(0);
@@ -704,6 +1141,8 @@ fn run() {
     let dir = here();
     let cells = load_cells(&dir);
     let mut names = load_names(&dir);
+    let water = load_water(&dir);
+    let mut water_list = 0;
     let mut labels = 0;
     let (mut scenery, mut culls) = (None, 0);
     let mut kept = Vec::new();
@@ -716,6 +1155,12 @@ fn run() {
         std::thread::sleep(std::time::Duration::from_millis(if own_level { 5 } else { 1000 }));
     };
     log(&dir, &format!("game image at {base:#x}"));
+    let on_map = names.len(); // the first ones are labels of the pause map, the others only words
+    let places = load_areas(&dir, base, &mut names);
+    let _ = AREAS.set((base, places));
+    log(&dir, &format!("{} road region(s) read", load_roads(base, &dir)));
+    let mut roads_in = 0;
+    let mut areas = 0;
     if own_level {
         if dir.join("vc2vi_debug.txt").exists() {
             GAME.store(base, Relaxed);
@@ -760,6 +1205,17 @@ fn run() {
         if let Some(n) = texts.filter(|n| *n > 0) {
             log(&dir, &format!("{n} text(s) added"));
         }
+        if texts.is_some() {
+            TEXTS_IN.store(1, Relaxed);
+        }
+        if ROADS_IN.load(Relaxed) != roads_in {
+            roads_in = ROADS_IN.load(Relaxed);
+            log(&dir, &format!("{roads_in} road region(s) put in place, columns with one of the game's own: {:x}", ROADS_TAKEN.load(Relaxed)));
+        }
+        if AREAS_MADE.load(Relaxed) != areas {
+            areas = AREAS_MADE.load(Relaxed);
+            log(&dir, &format!("{areas} named area(s) made"));
+        }
         // The label list can only be reached while the map is open, so look often. The words come first: no label
         // without its text.
         if scenery.is_none() {
@@ -785,12 +1241,18 @@ fn run() {
                     log(&dir, &format!("{n} stock map(s) kept out of the ported area"));
                 }
             }
+            // only with our map: without it the sea stays whole
+            if scenery.as_ref().is_some_and(|s| loose(base, s[0]) == Some(true)) {
+                if let Some(n) = apply_water(base, &water, &mut water_list) {
+                    log(&dir, &format!("our water is in the game's table: {} piece(s), {n} cell(s) changed", water.pieces.len()));
+                }
+            }
             let n = apply_light_boxes(base);
             if n > 0 {
                 log(&dir, &format!("{n} light map box(es) stretched over the ported map"));
             }
             if texts.is_some() {
-                if let Some(n) = apply_labels(base, &names, &mut labels) {
+                if let Some(n) = apply_labels(base, &names[..on_map], &mut labels) {
                     log(&dir, &format!("{n} name(s) put on the map"));
                 }
             }

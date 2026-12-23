@@ -22,6 +22,13 @@ import atlas  # noqa: E402
 
 DONOR = Path(__file__).parent.parent / "extract/zvend/prop_am_vending_soda_01a@001098604000.res"
 DONOR_SHADER = 0x9430
+# decals: GTA VI's own material for them, "standard_decal" (bucket 2, blended by the alpha of the texture times that of the vertex)
+DECAL_DONOR = Path(__file__).parent.parent / "extract/zdr/prop_am_tv_cablebox_01a@001008690000.res"
+DECAL_SHADER = 0x2700
+BLEND = os.environ.get("BLEND", "1") == "1"
+LAYER = 3  # a ground layer over the ones below it: material number LAYER + 1..3, drawn in that order and before the decals (2)
+blended = lambda key: BLEND and (key[2] == 2 or LAYER < key[2] < 10)
+in_order = lambda mats: sorted(mats, key=lambda k: ((9 if k[2] == 2 else k[2]), k))  # solid, cut out, ground layers, decals
 P_DIFFUSE, P_COLOUR, P_NORMAL, P_SPEC = 0xC8E8C282, 0x0DF47048, 0x1E77BF4C, 0xC6F46E79
 SKIP = ("water", "cable", "decal_normal_only", "decal_glue", "decal_spec_only")  # no picture of their own
 CUTOUT = ("trees", "decal", "alpha", "cutout", "grass", "fence")  # drawn with the alpha test (bucket 3)
@@ -33,6 +40,7 @@ MAX_GEOS = 127
 BLEND_EDGE = 1.6  # metres: smallest triangle edge made by the ground blend
 MASK_SOFT, MASK_POINTS = 0.008, [(x / 2, y / 2) for x in (-2, -1, 0, 1, 2) for y in (-2, -1, 0, 1, 2)]  # the mask is read over 1.6 m, so patches end softly
 ICE, BED, BED_DEPTH, ICE_CLEAR = ("plg_dc_frozenriver_01", "plg_dc_ground_022"), "vc2vi_riverbed", 0.7, 0.3
+from road_rules import SAND, CRACK, BESIDE, ROAD_MODEL, FLAG
 DECAL_PASSES = int(os.environ.get("DECAL_PASSES", "F700"), 16)  # draw mask of a decal: every pass but the shadows (0x0800), else a patch of sand shades the road it lies on
 FADE = 5  # steps of the vertex-alpha fade of decals; each step is a dithered copy of the texture
 DITHER = os.environ.get("DITHER") == "1"  # interiors: soft shadows and dirt dithered at full strength too
@@ -65,7 +73,7 @@ def read_tile(path, x0, y0, size, zbase=0.0):
     """{(diffuse, normal): (verts, tris)} with positions relative to the tile centre."""
     cx, cy = x0 + size / 2, y0 + size / 2
     mats = defaultdict(lambda: ([], []))
-    block, mat, lift, fade, open_door = [], None, 0.0, False, None
+    block, mat, lift, fade, open_door, on_road = [], None, 0.0, False, None, False
 
     def flush():
         if mat is None or not block:
@@ -113,7 +121,7 @@ def read_tile(path, x0, y0, size, zbase=0.0):
                 dif, nrm, int(p[4] in "23" or p[4] == "1" and dif.endswith("_a")) if len(p) > 4  # GTA V's own draw bucket
                 else int(any(k in shader for k in CUTOUT) or "tree_bb" in dif))
             if mat and mat[2] and "decal" in shader:
-                mat = (mat[0], mat[1], 2)  # its own material, so that it can stay out of the shadow pass
+                mat = None if SAND.match(dif.lower()) or on_road and BESIDE.match(dif.lower()) else (mat[0], mat[1], 2)  # its own material, so that it can stay out of the shadow pass
             lift = DECAL_LIFT if "decal" in shader else 0.0
             fade = "decal" in shader and len(p) > 4 and p[4] == "2"
         elif p[0] == "l" and mat is not None and not mat[2]:  # terrain layers: slot=texture ...
@@ -126,7 +134,8 @@ def read_tile(path, x0, y0, size, zbase=0.0):
         elif p[0] == "e":
             flush()
             block, mat = [], None
-            open_door = DOOR.match(p[1].lower()) or PART and is_detail(p) != (PART == "detail")  # nothing here can swing: the shops' doors are left out, so that one can go in
+            on_road = bool(ROAD_MODEL.search(p[1].lower()))
+            open_door = DOOR.match(p[1].lower()) or FLAG.match(p[1].lower()) or PART and is_detail(p) != (PART == "detail")  # nothing here can swing: the shops' doors are left out, so that one can go in
     flush()
     return {k: v for k, v in mats.items() if v[1]}, (cx, cy)
 
@@ -166,7 +175,7 @@ def fade_levels(mats):
     triangles go by their alpha into FADE steps, each drawn with a dithered copy of the texture ("name~step")."""
     out = {}
     for key, (verts, tris) in mats.items():
-        if not key[2] or "~" in key[0] or not DITHER and all(v[8] > .95 for v in verts):
+        if not key[2] or blended(key) or "~" in key[0] or not DITHER and all(v[8] > .95 for v in verts):
             out[key] = (verts, tris)
             continue
         verts, tris = refine(verts, tris)
@@ -175,6 +184,8 @@ def fade_levels(mats):
             a = sum(verts[i][8] for i in t) / 3
             if a >= 0.07:
                 steps[max(1, min(FADE, round(a * FADE)))].append(t)
+        if CRACK.match(key[0].lower()):  # painted lines, cracks, road edges: only where they are at full strength
+            steps = {FADE: steps[FADE]} if steps.get(FADE) else {}
         for k, ts in steps.items():
             ids = {}
             for t in ts:
@@ -205,7 +216,8 @@ def mask_at(path, u, v):
 
 def terrain_layers(mats, exp):
     """GTA V ground = 4 textures mixed by vertex colour (green, blue) or, where alpha is 0, by a mask texture: weights
-    (1-g)(1-b), (1-g)b, g(1-b), gb. Here: each triangle opaque with its lowest layer, the others over it as dithered steps."""
+    (1-g)(1-b), (1-g)b, g(1-b), gb. Here: each triangle opaque with its lowest layer, every other one blended over it with GTA VI's
+    decal material: vertex alpha = its weight / (its weight + all below it), which gives exactly the same mix. (BLEND=0: dithered steps.)"""
     out = {}
     for key, (verts, tris) in mats.items():
         if not key[1].startswith("T:"):
@@ -234,7 +246,13 @@ def terrain_layers(mats, exp):
             return (mid[e], b, c), (a, mid[e], c)
 
         def mixed(i, j, d):  # does the mix change along this edge?
-            wi = w_of(i)
+            wi, wj = w_of(i), w_of(j)
+            if BLEND:  # the vertex alpha follows a straight change by itself: only the bends of the mask have to be cut
+                if not mpath or min(verts[i][11], verts[j][11]) >= .9:
+                    return False
+                n = min(8, int(d / BLEND_EDGE) + 1)
+                return any(max(abs(a + (c - a) * m / n - b) for a, c, b in zip(wi, wj, weights([p + (q - p) * m / n for p, q in zip(verts[i], verts[j])]))) > .15
+                           for m in range(1, n))
             if max(abs(a - b) for a, b in zip(wi, w_of(j))) > .2:
                 return True
             if mpath and min(verts[i][11], verts[j][11]) < .9:
@@ -269,17 +287,27 @@ def terrain_layers(mats, exp):
                 stack += halve(t, at)
         ids = {}
 
-        def add(k, t, lift):
+        def add(k, t, lift, al=None):
             vs, ts = out.setdefault(k, ([], []))
             r = []
             for i in t:
                 if (k, i) not in ids:
                     ids[k, i] = len(vs)
                     v = verts[i]
-                    vs.append([v[0] + v[3] * lift, v[1] + v[4] * lift, v[2] + v[5] * lift] + v[3:8] + [1.0])
+                    vs.append([v[0] + v[3] * lift, v[1] + v[4] * lift, v[2] + v[5] * lift] + v[3:8] + [al[i] if al else 1.0])
                 r.append(ids[k, i])
             ts.append(tuple(r))
-        for t in done:
+        for t in done if BLEND and not DISTANT else ():
+            ws = {i: w_of(i) for i in t}
+            use = [n for n in range(4) if max(ws[i][n] for i in t) > .04]
+            for n in use:
+                if n == use[0]:
+                    add((*layers[n], 0), t, 0)
+                    continue
+                al = {i: ws[i][n] / below if (below := sum(ws[i][m] for m in use if m <= n)) > .02 else 1.0 for i in t}
+                if max(al.values()) > .03:
+                    add((*layers[n], LAYER + n), t, .002 * n, al)
+        for t in done if not BLEND or DISTANT else ():
             w, below, base = [sum(q) / 3 for q in zip(*(w_of(i) for i in t))], 0.0, True
             if DISTANT:  # one layer per triangle, nothing cut
                 w = [float(i == w.index(max(w))) for i in range(4)]
@@ -470,7 +498,7 @@ def main():
         atlas.VIRT[ground[0]] = baked  # pack() empties the list
         mats[ground[0], "-", 0] = ground[1:]
     print(f"materials {before} -> {len(mats)}")
-    order = sorted(mats)
+    order = in_order(mats)
     for i in range(0, len(order), CHUNK_MATS):  # name.zdr, name_b.zdr, name_c.zdr ...
         o = Path(out)
         path = o if i == 0 else o.with_name(f"{o.stem}_{chr(97 + i // CHUNK_MATS)}{o.suffix}")
@@ -522,7 +550,7 @@ def build(mats, tpl, exp, out, label):
                 k = k[int((sum(verts[i][1] for i in t) / 3 + 100) // 3) % len(k)]
                 split.setdefault((key[0], key[1], 10 + k), (verts, []))[1].append(t)
         mats = split
-    mat_list = sorted(mats)
+    mat_list = in_order(mats)
     if os.environ.get("ONLY_MAT"):  # test: one material alone
         mat_list = [mat_list[int(os.environ["ONLY_MAT"])]]
     if len(mat_list) > MAX_GEOS - 8:  # the model counts geometries in 7 bits (+0x35 = n << 1)
@@ -534,7 +562,11 @@ def build(mats, tpl, exp, out, label):
     total_v = total_t = 0
     for si, key in enumerate(mat_list):
         verts, tris = fit_uv(*refine(*mats[key]))
-        verts = [v[:8] for v in verts]  # the packer takes a 9th value for a packed normal
+        v2vi.BONE = key[3] if len(key) > 3 else 2  # props that move: one part per bone
+        if blended(key):  # GTA V's vertex alpha goes into the vertex colour (byte 3), as in the decal part of a stock prop
+            verts = [[*v[:8], v2vi.octa(v[3:6]), int.from_bytes(colour[:3] + bytes([max(0, min(255, round(v[8] * 255)))]), "little")] for v in verts]
+        else:
+            verts = [v[:8] for v in verts]  # the packer takes a 9th value for a packed normal
         for pv, pt, (ib, nml, ntri, nrem) in meshlet_parts(verts, tris):
             vb, offsets, pmn, pmx = v2vi.vertex_blob(hdr, pv, colour)
             vb_off, ib_off = gput(vb), gput(ib)
@@ -610,14 +642,15 @@ def build(mats, tpl, exp, out, label):
     struct.pack_into("<Q", s, sg + 0x10, 0x50000000 | sarr)
     struct.pack_into("<HH", s, sg + 0x18, len(recs), len(recs))
     for si in range(len(recs)):
-        v2vi.transplant_shader(s, str(DONOR), DONOR_SHADER, si)
+        blend = blended(mat_list[si])
+        v2vi.transplant_shader(s, str(DECAL_DONOR if blend else DONOR), DECAL_SHADER if blend else DONOR_SHADER, si)
     # draw bucket: +0x39, mask u16 +0x3C (stock decal shader of the cablebox: 2 / 0xFF04). Bucket 3 is
     # drawn with the technique "deferredalphaclip" (texels under alpha 0.5 dropped).
     mask = 0xFF00
     for r_, key in zip(recs, mat_list):
-        b = 3 if key[2] else 0
+        b = 2 if blended(key) else 3 if key[2] else 0
         s[r_ + 0x39] = b
-        passes = 0xFF00 if key[2] < 2 else DECAL_PASSES if key[2] == 2 else 0xFF00 & ~(0x100 << key[2] - 10)
+        passes = 0xFF00 if key[2] < 2 else DECAL_PASSES if key[2] == 2 or blended(key) else 0xFF00 & ~(0x100 << key[2] - 10)
         struct.pack_into("<H", s, r_ + 0x3C, passes | 1 << b)
         mask |= 1 << b
     struct.pack_into("<4I", s, 0x80, mask, mask, mask, mask)
@@ -625,7 +658,7 @@ def build(mats, tpl, exp, out, label):
     # textures: each once, referenced by every shader that uses it
     flat = Path(__file__).parent.parent / "extract/gtav/soda_tex/vc2vi_flat_n.bin"
     uses = defaultdict(list)
-    for si, (dif, nrm, _) in enumerate(mat_list):
+    for si, (dif, nrm, *_) in enumerate(mat_list):
         uses[exp / "tex" / f"{dif}.bin"] += [(si, P_DIFFUSE), (si, P_COLOUR)]
         nb = exp / "tex" / f"{nrm}.bin"
         uses[nb if nrm != "-" and nb.exists() else flat] += [(si, P_NORMAL)]
@@ -640,6 +673,7 @@ def build(mats, tpl, exp, out, label):
     struct.pack_into("<4f", s, 0x20, *[(mx[k] + mn[k]) / 2 for k in range(3)], math.sqrt(sum(h * h for h in half)))
     struct.pack_into("<3f", s, 0x30, *mn)
     struct.pack_into("<3f", s, 0x40, *mx)
+    global LAST_SYS; LAST_SYS = len(s) if len(s) <= 0x10000 else len(s) + -len(s) % 0x10000  # size of the first page of the file, for frag.py
     data = zdr.rsc8_loose(0xB1, bytes(s), bytes(g))
     Path(out).write_bytes(data)
     print(f"tile {label}: {len(mat_list)} materials, {n} parts, {total_v} verts, "

@@ -1,0 +1,38 @@
+# The name plate above the minimap: x y z radius name. A sphere; where two overlap, the smaller one gives the name.
+4250 3860 3 420 Sandy Shores
+3250 4150 0 700 Alamo Sea
+4100 4980 12 330 Grapeseed
+2465 3850 10 130 Stab City
+3720 4490 8 120 Galilee
+4020 3390 11 210 Sandy Shores Airfield
+4510 4950 11 130 McKenzie Airfield
+4375 3968 3 28 Trevor's Trailer
+4254 3836 4 26 Sheriff's Office
+4361 3892 2 20 24/7 Supermarket
+4238 3822 4 24 Sandy Shores Medical Center
+3793 3755 5 24 Ace Liquor
+4094 3906 4 18 Ammu-Nation
+4332 3880 2 14 O'Sheas Barbers
+4264 3898 3 14 Body Art and Piercing
+4840 5125 16 60 O'Neil Ranch
+2250 6500 31 480 Paleto Bay
+2901 5754 450 750 Mount Chiliad
+1840 5800 31.7 200 Paleto Forest
+3600 6740 3 230 Procopio Beach
+3830 6490 24 90 Dignity Village
+1958 6162 31 28 Paleto Sheriff's Office
+2288 6617 31 24 Blaine County Savings Bank
+2330 6400 31 90 Cluckin' Bell Farms
+2020 6268 31 26 Paleto Fire Station
+2070 6233 31 18 Ammu-Nation
+4129 6564 35 22 24/7 Supermarket
+2343 6673 31 26 Willie's Supermarket
+1700 5950 12.9 50 Bayview Lodge
+1659 5745 23.9 32 Chiliad Cable Car
+2510 6777 31 22 Beeker's Garage
+2820 6650 28 70 Donkey Punch Farm
+2122 6378 31 14 Herr Kutz Barber
+2153 6481 32 26 The Bay Care Center
+2405 6662 31 18 Discount Store
+2080 4540 0 330 Cassidy Creek
+3200 5500 0 2900 Blaine County

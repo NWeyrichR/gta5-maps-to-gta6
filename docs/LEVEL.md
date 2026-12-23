@@ -60,3 +60,18 @@ The hook has to be in before the list is read, so the plugin looks for the game 
 - To go back, delete `vc2vi_level.txt`.
 
 **Not checked:** story missions, which expect Leonida; the pause map; long sessions. The player is still created at the place in the save game before our script moves them.
+
+## Without Leonida's people and traffic
+
+These packages can be left out as well; the game loads and runs without them:
+
+| Package | What goes away |
+|---|---|
+| `scenario/scenarioregions.rpf`, `scenarios/regions/` | places where people sit, work and stand, and the respawn points |
+| `ai/popzonespawnerinfo`, `ai/shapespawnerinfo` | spawners of people and parked cars |
+
+`road_nodes.rpf` stays: the plugin takes the numbers it needs off its list ([ROADS.md](ROADS.md)).
+
+Side effect: the game's normal respawn hangs on a black screen, see [DEATH-AND-CAMERAS.md](DEATH-AND-CAMERAS.md).
+
+Still left of Leonida: its inland rivers and lakes, and part of its lights.

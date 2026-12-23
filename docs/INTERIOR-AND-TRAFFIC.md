@@ -25,7 +25,7 @@ It uses the original open grave (`plg_03_grave_dug`), at x 2455 to 2465, y 4773 
 - A car only moves with a driver: the script checks who is in the seat (`PED::IS_PED_IN_VEHICLE`) and removes empty cars.
 - NPCs made by script can be born invisible: `ENTITY::SET_ENTITY_VISIBLE` and `SET_ENTITY_ALPHA` right after creating them.
 - Before creating a car, the script checks that the spot is free. A stuck or overturned car leaves by itself.
-- `vc2vi_places.luau` shows the name on screen on arrival. The names written on the map come from the `vc2vi_map` plugin (see PAUSE-MAP.md).
+- `vc2vi_places.luau` shows the name on screen on arrival (North Yankton; the newer maps use [the game's own plate](NAME-PLATE.md)). The names written on the map come from the `vc2vi_map` plugin (see PAUSE-MAP.md).
 - Limit: they do not enter side streets.
 
 Main functions of the script, with the VISE signature:

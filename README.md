@@ -57,8 +57,15 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [GTA VI file formats](docs/FORMATS.md): RSC8, drawables, textures, collision, types
 - [How the game and VISE behave](docs/GAME-AND-VISE.md): limits, functions, crashes and addresses
 - [Starting the game without its own map](docs/LEVEL.md): what a level is made of, and how Leonida is left out
-- [Water above the sea](docs/WATER.md): lakes and rivers at their own height
-- [The roads of GTA VI](docs/ROADS.md): the format the native traffic reads
+- [Water](docs/WATER.md): lakes and rivers of the game's own water at any height, without the sea
+- [Name plate](docs/NAME-PLATE.md): the name of the place above the minimap
+- [Police stations](docs/POLICE.md): patrol cars, officers and the scenes they play
+- [Police that come](docs/LAW.md): jurisdictions, and how a county was moved to the ported map
+- [The roads of GTA VI](docs/ROADS.md): the format the native traffic reads, and GTA V's roads in it
+- [Decals and mixed ground](docs/DECALS.md): the game's own decal material
+- [Props that move, bend and break](docs/PROPS.md): the fragment format, and GTA V's props in it (work in progress)
+- [Animals and people](docs/LIFE.md): GTA V's scenario points with GTA VI's animals and scenes
+- [Death and cameras](docs/DEATH-AND-CAMERAS.md): getting up where you fell, and the camera at the start
 - [Tools](docs/TOOLS.md): what each script does
 - [History](docs/HISTORY.md): what was tried, what failed and what worked
 

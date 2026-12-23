@@ -47,4 +47,25 @@ Arrays are a pointer, a u16 count and a u16 capacity.
 | +0x1A, +0x1B | **lanes there, lanes back** |
 | +0x1C | length in metres, u16 (right for 16,716 of 16,726 links) |
 
-GTA V has the same things in its own nodes: position, lanes each way, width of the middle strip, highway flag. So a conversion looks possible.
+More of a node: `+0x2A` 1, `+0x2B` **class**, `+0x2D` density, `+0x2E` 0x200. Nodes of a region are sorted by y; the game searches them by halves.
+More of a link: `+0x0C` width of the middle strip, `+0x1E` code of the road.
+
+## GTA V's roads as GTA VI's network
+
+`make_roads.py` turns GTA V's own nodes (`paths.xml` through CodeWalker) of the ported area into regions of this format: 53 regions, 8750 nodes, 18018 links -> `vc2vi_roads.bin`. The plugin `vc2vi_map` puts them into the game.
+
+### Classes
+
+`GET_CLOSEST_VEHICLE_NODE` and everything built on it accept **classes 0 to 4 only** (mask `0x1F` at image+`0xA15E2C0`), within 50 m. With other classes the roads are there but the game says "not on a road". Used: highway 1, normal street 3, dirt road 8, off-road track 7. So dirt roads and tracks are open to GPS and special searches but get no ordinary traffic. Water nodes (flag bit 3) are skipped by the search.
+
+### Putting a region in place
+
+The manager is at `[image+0xA9E88C0]`; the grid is 60 columns x 80 rows of 512 m, one pointer each at `+0xC30`. For a region it has just loaded the game does three things, and so do we, in its own thread:
+
+1. writes the pointer into the grid,
+2. calls `0x552CFD0 (manager, nodes, count)`,
+3. calls `0x17024F0 (manager, number)`, after all regions are in, because roads lead from one into the next.
+
+### Regions the game already has
+
+14 of the 53 lie where Leonida's sea has (nearly empty) road files, and the game kept taking ours away again there. At the start it makes a list of the regions that have a file: count at `+0x13004C`, entries of 0x14 bytes at `+0x130050` with the region's number at `+4`, and the number of the file per region at `+0x12B548` (`0x3FFFFF` = none). Our numbers are taken out of that list and marked "no file", which is exactly how a region without a file looks. After that the game never touches them.
