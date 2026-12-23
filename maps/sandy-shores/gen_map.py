@@ -10,7 +10,7 @@ import collections, glob, os, re, sys
 sys.path.insert(0, 'D:/SANDY/tools')
 from make_map import *
 import area
-R = 'D:/SANDY/out/'; NEAR, FARTHER, COARSE, DETAIL = 270.0, 1800.0, 14000.0, 190.0; Z = 73.0
+R = 'D:/SANDY/out/'; NEAR, FARTHER, COARSE, DETAIL = 270.0, 1800.0, 14000.0, 190.0; LIFT = float(os.environ.get('VC2VI_LIFT', 0)); Z = 73.0 + LIFT   # LIFT: the whole map higher, to try the lake without the sea
 SLOTS = {'near': (0x004aadab000, 0x5a2a4dbd728be8dc), 'far': (0x004aadac000, 0xd3372bd3fc0eafd4), 'coarse': (0x004aadad000, 0xa697c6e4b050a4a9)}
 AREA = (1000.0, 2900.0, -300.0, 6200.0, 8900.0, 1500.0)   # box of what is in them
 LOADS = (-30000.0, -30000.0, -30000.0, 30000.0, 30000.0, 30000.0)
@@ -48,6 +48,12 @@ for t, names in sorted(ss.items()):
         else: near.append(ent(n, high(t), COARSE, level(5))); lone += 1   # no simple version: always there
 for t, names in sorted(sd.items()): near += [ent(n, high(t), DETAIL, level(5)) for n in names]
 for t, names in sorted(sar['saro'].items()): near += [ent(n, at(*t, 800), COARSE, level(5)) for n in names]
+# Water above the sea: GTA VI's own river pieces, 64 x 64 m, named by key only. out/water.txt: "surface|volume x y z" (the middle of a piece, the height of the water).
+WATER = {'surface': (0xcd4709973b506cd2, 0xdb05214e, 289.0), 'volume': (0x3379f05dca9a6e90, 0x5068318c, 121.0)}   # key, joaat, distance as in lo_cnl_01_water
+if os.path.exists(R + 'water.txt'):
+    for i, l in enumerate(q for q in open(R + 'water.txt') if q.strip()):
+        kind, x, y, z = l.split(); k, j, lod = WATER[kind]
+        near.append(ent(f'water_{i}', (float(x), float(y), float(z)), lod, level(5) + ((0x20, 'Q', k), (0x44, 'I', j), (0x48, 'I', 0x180014))))
 key = {int(l.split(' ', 1)[0], 16): l.rstrip('\n').split(' ', 1)[1] for l in open(R + 'map_names.txt') if l.strip()}; os.makedirs(R + 'maps', exist_ok=True)
 for k, E in (('near', near), ('far', far), ('coarse', coarse)):
     off, h = SLOTS[k]; nm = key[h]; assert mm3_64(nm) == h, nm; assert len({e['name'] for e in E}) == len(E)
