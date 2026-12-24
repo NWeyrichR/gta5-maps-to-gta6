@@ -253,3 +253,11 @@ See [PAUSE-MAP.md](PAUSE-MAP.md).
 ## Fields of a type (archetype `0x82D6FC83`) that a template leaves behind
 
 +0xA0 = +0xA8: a 64-bit number, never zero in the stock files read. +0xB0: bits; 1, 3, 6 and 7 occur. Types made from a stock template keep the template's values. For wires that made most of them invisible ([WIRES.md](WIRES.md#the-type-and-the-placement)). Every geometry of a drawable also has a number of its own at +0x30, lowest byte 0.
+
+## Parts of a breakable GTA V object hang on bones
+
+Lamp posts and signals are fragments (`.yft`). Their stiff parts are stored around their own bone, not around the foot of the object. Without the bone the arm of a lamp post lies on the road and the lights of a signal are in the ground: in our export the arm of `prop_streetlight_03` was at the foot of an 8.3 m pole.
+
+For a model with `HasSkin == 0`, move every vertex and normal by `Skeleton.Bones[BoneIndex].AbsTransform` before the place of the object. After that the arm is at 7.8 to 8.8 m. `cwx world2` does it and lists the models concerned in `boned.txt`; in two map files of Paleto Bay there were 19, among them signals, hydrants, bins, post boxes, a barrier and a gate.
+
+The map has to be exported and built again for this; that has not been done yet.

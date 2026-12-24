@@ -26,7 +26,7 @@ Mode 0 has tiles of 64 KB, modes 2, 4 and 6 tiles of 4 KB. `near` = the largest 
 **Copy the combination the game uses for the size.** In the four pools every kind (mode, format, width, height, levels, near) has exactly one value for the
 upper bits of c and for d (311 kinds). Examples for 8-byte blocks: 512x512 = mode 6, near 3, 8 levels; 1024x1024 = mode 4, near 3; 256x256 = mode 4, near 1; 64x64 = mode 2.
 A combination of our own (mode 0, near 1 for a 512x512 BC1) loads, looks right close by, and has scrambled far levels: smeared graffiti, blank signs, checkered curtains.
-`make_pool.py` (`kinds`) reads the table from the installed game. The rebuilt pool still has to be seen in the game.
+`make_pool.py` (`kinds`) reads the table from the installed game. Seen in the game on 24 December: the graffiti behind the flowers is readable from afar. All 8,754 textures now use a combination the game itself has.
 
 ## 2. How the game looks a texture up
 

@@ -6,13 +6,14 @@
 -- one entry per road, a row every 4 m: { points: x, y, z }, { ground at six places across }, { where these places are, flags }.
 -- The places, metres to the right of the line, looking the way the points go: right lane, left lane, the same two for the other direction,
 -- right edge, left edge. Lanes, one-way roads and the turning lane in the middle come from GTA V's road links.
--- Flags: 1 = cars go this way, 2 = cars go the other way, 4 = highway, 8 = people walk here, 16 = narrow track.
+-- Flags: 1 = cars go this way, 2 = cars go the other way, 4 = highway, 8 = people walk here, 16 = narrow track, 32 = junction (not on a highway),
+-- 64 / 128 = nobody can walk on the right / left side here.
 -- Written as differences from the row before, x, y and places in decimetres, heights in centimetres.
 local STEP = 4
 local ROADS = {}
 --ROADS--
 local CARS, WALKERS, FAST_CARS = 13, 12, 22 -- FAST_CARS: near a highway
-local CAR_SPEED, HIGHWAY_SPEED = 13.0, 29.0 -- m/s
+local CAR_SPEED, HIGHWAY_SPEED, JUNCTION_SPEED = 13.0, 29.0, 7.5 -- m/s
 local HEADING = 1.0 -- headings are radians here
 -- metres from the player: where they start in view of the camera, where they start behind it, where they are taken away
 local SEEN = { car = { 260.0, 320.0 }, walk = { 170.0, 215.0 } }
@@ -165,6 +166,7 @@ for i = 1, #ROAD do
     local bend = math.abs(wrap(TURN[b] - TURN[a])) / math.max(at[b] - at[a], 1)
     local fast = bit32.band(ACROSS[i][7], 4) > 0
     local v = math.min(fast and HIGHWAY_SPEED or bit32.band(ACROSS[i][7], 16) > 0 and 10 or CAR_SPEED, math.sqrt((fast and 4.0 or GRIP) / math.max(bend, 0.0001)))
+    if bit32.band(ACROSS[i][7], 32) > 0 then v = math.min(v, JUNCTION_SPEED) end
     LIMIT[1][i], LIMIT[-1][i] = v, v
 end
 for i = #ROAD - 1, 1, -1 do LIMIT[1][i] = math.min(LIMIT[1][i], math.sqrt(LIMIT[1][i + 1] ^ 2 + 2 * BRAKE * (at[i + 1] - at[i]))) end
@@ -288,6 +290,7 @@ end
 
 -- The game drives and walks by itself: GTA V's road nodes are in its road network and GTA V's collision is in its list (plugin vc2vi_map).
 -- So everybody reacts as in Leonida: brakes, honks, goes round, runs from a shot. The script only says how fast this road is.
+local LOOK = 2.0 -- seconds a car looks ahead
 local DRIVE = 786603 -- the usual style: stops for lights, cars and people, goes round what stands in the way
 local function answer(fn, sig, ...) local ok, v = call(fn, sig, ...) return ok and v == true end
 local function upset(p) return answer("PED::IS_PED_FLEEING", "h->b", p) or answer("PED::IS_PED_RESPONDING_TO_THREAT", "h->b", p) end
@@ -302,9 +305,42 @@ local function cruise(o) -- speed for the road the car is on now
         end
     end
     if not best then return o.fast or 11.0 end
-    o.road = best
+    -- which way it goes along this road: from where it was the last time
+    if o.last_road == best and math.abs(o.s - o.last_s) > 1.0 then o.way = o.s > o.last_s and 1 or -1
+    elseif o.last_road ~= best then o.way = o.last_road == nil and o.dir or nil end
+    o.last_road, o.last_s, o.road = best, o.s, best
     pick(best)
-    return math.max(limit(o.s, 1), limit(o.s, -1), 7.0)
+    if not o.way then return math.max(math.min(limit(o.s, 1), limit(o.s, -1)), 6.0) end -- it has just turned into this road
+    if flag(o.s, 32) then -- for the log: how fast they are in a junction
+        local _, now_ = call("ENTITY::GET_ENTITY_SPEED", "h->f32", o.car)
+        now_ = tonumber(now_) or 0
+        made.jn, made.jv, made.jmax = (made.jn or 0) + 1, (made.jv or 0) + now_, math.max(made.jmax or 0, now_)
+    end
+    -- the slowest place it reaches before it is asked again: so it brakes before the bend or the junction, not in it
+    local v = limit(o.s, o.way)
+    for d = 6, math.max(v, 8.0) * LOOK, 6 do v = math.min(v, limit(o.s + o.way * d, o.way)) end
+    return math.max(v, 6.0)
+end
+-- People follow the footway of their road: GTA V's pavement, or the open ground beside the road where there is none (tools/gen_npcs.py).
+-- Wandering by themselves needs the game's navigation mesh, which does not exist for this map: they stood where they were born.
+local function footway(s, dir, lane) -- can one walk here, on this side?
+    if s < 20 or s > LEN - 20 then return false end
+    return flag(s, 8) and not flag(s, COLUMN[dir][lane] == 5 and 64 or 128)
+end
+local function walk_on(o)
+    pick(o.road)
+    local s = nearest(o.x, o.y)
+    local free_ = function(d) return o.wild and s + o.dir * d > 20 and s + o.dir * d < LEN - 20 or footway(s + o.dir * d, o.dir, o.lane) end
+    if not (free_(4) and free_(8) and free_(12)) then -- the footway ends: back the way they came, on the same side
+        o.dir, o.lane = -o.dir, 7 - o.lane
+        if not (free_(4) and free_(8) and free_(12)) then return false end
+    end
+    local to = s + o.dir * 12
+    local side = place(to, o.dir, o.lane)
+    local x, y = on_road(to, o.dir, side)
+    o.gx, o.gy = x, y
+    call("TASK::TASK_GO_STRAIGHT_TO_COORD", "h,v3,u64,u64,u64,u64,u64,u64,u64,u64->", o.ped, x, y, ground(to, o.dir, side) + TALL, WALK, "0x0", "0x0", "0x0", "0x0", "0x0", "0x0", "0x0")
+    return true
 end
 local function set_off(o) -- what they do from now on
     call("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", o.ped, false)
@@ -312,7 +348,7 @@ local function set_off(o) -- what they do from now on
         o.fast = cruise(o)
         call("TASK::TASK_VEHICLE_DRIVE_WANDER", "h,h,f32,i32,i32->", o.ped, o.car, o.fast, DRIVE, 0)
     else
-        call("TASK::TASK_WANDER_STANDARD", "h,f32,i32->", o.ped, 40000.0, 0)
+        walk_on(o)
     end
 end
 local function look_after(o) -- now and then; false = take it away when nobody looks
@@ -326,9 +362,12 @@ local function look_after(o) -- now and then; false = take it away when nobody l
                 o.fast = fast
                 call("TASK::SET_DRIVE_TASK_CRUISE_SPEED", "h,f32->", o.ped, fast)
             end
+        elseif not o.gx or (o.x - o.gx) ^ 2 + (o.y - o.gy) ^ 2 < 25 then
+            if not walk_on(o) then o.stuck = true end
         end
         return true
     end
+    if not o.car and o.still and now() - o.still > 2 then walk_on(o) end
     o.still = o.still or now()
     local t = now() - o.still
     if t > 12 and not o.again then o.again = true set_off(o) end -- the scare is over, or they lost their way
@@ -410,6 +449,7 @@ local function begin(px, py)
     end
     if kind == "walk" and not up and not flag(s, 8) then return end
     local lane = kind == "car" and (math.random() < 0.6 and 1 or 2) or (math.random() < 0.5 and 3 or 4)
+    if kind == "walk" and not up and not (footway(s, dir, lane) and footway(s + dir * 12, dir, lane)) then return end
     local side = place(s, dir, lane)
     local x, y, _, h = on_road(s, dir, side)
     local z = ground(s, dir, side)
@@ -538,6 +578,7 @@ end
 
 -- all roads at once take longer than a script may run in one go: each tick prepares half a road
 local prepared = 0
+local turn_of = 0 -- whose turn it is in the list
 vise.on_tick(function()
     tick += 1
     if prepared < 2 * #ROADS then
@@ -620,10 +661,10 @@ vise.on_tick(function()
             if not busy then begin(px, py) end
         end
     end
-    -- one of them per pass
-    local n = #list
-    if n > 0 then
-        local i = (tick // 5) % n + 1
+    -- a few of them per pass: a car has to hear in time that a bend is coming
+    for pass = 1, math.min(3, #list) do
+        turn_of = turn_of % #list + 1
+        local i = turn_of
         local o = list[i]
         local x, y, z = pos(o.car or o.ped)
         local keep = x ~= nil and exists(o.ped) and not o.stuck
@@ -650,7 +691,7 @@ vise.on_tick(function()
                 road_of(o)
                 if wild(o.s or nearest(x, y)) and (unseen(x, y) or (x - px) ^ 2 + (y - py) ^ 2 > 200 ^ 2) then keep = false end
             end
-            if keep and tick - (o.told or -999) > 90 then
+            if keep and tick - (o.told or -999) > 30 then
                 o.told = tick
                 show(o.ped)
                 keep = look_after(o)
@@ -672,6 +713,7 @@ vise.on_tick(function()
             -- place, height above the ground, speed in m/s, metres beside its lane
             table.insert(t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - rz, tonumber(speed) or -1, tostring(o.lane), right * o.dir - place(along, o.dir, o.lane)))
         end end
+        if made.jn then log("junctions: %d times, mean %.1f m/s, fastest %.1f", made.jn, made.jv / made.jn, made.jmax) end
         log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d upset %d hidden %d taken %d hits %d passes %d free %d depot %d again %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
             made.noseat, made.stuck, made.orphans, #trash, made.upset or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, "")
         for i = 1, #t, 4 do log("  %s", table.concat(t, ", ", i, math.min(i + 3, #t))) end -- VISE cuts long lines

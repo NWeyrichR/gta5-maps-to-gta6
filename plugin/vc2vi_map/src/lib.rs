@@ -1205,9 +1205,28 @@ const BORDER: u32 = 0x5595_784F; // at +0x1C of the entry: what the border of th
 const DEADLY: (usize, &[u8]) = (0x4BC_3070, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54]);
 static DEADLY_ON: AtomicUsize = AtomicUsize::new(0);
 static SEEN: AtomicUsize = AtomicUsize::new(0);
+static EFFECTS: std::sync::Mutex<Vec<(u32, u32, u32)>> = std::sync::Mutex::new(Vec::new());
+/// With vc2vi_debug.txt: every kind of effect the game puts on something, once per kind, flags and sort of entity.
+fn note_effects(who: usize, list: usize, n: usize) {
+    for k in 0..n.min(64) {
+        let entry = list + 0x20 + k * 0x78;
+        let kind = get::<u32>(entry + 0x1C).unwrap_or(0);
+        let def = if get::<u8>(entry + 0x70).is_some_and(|f| f & 1 != 0) { ptr(entry + 0x38) } else { None };
+        let flags = def.and_then(|d| get::<u32>(d + 0xC0)).unwrap_or(0);
+        let entity = get::<usize>(who + 0x18).unwrap_or(0);
+        let sort = get::<u32>(entity + 0x28).unwrap_or(0) & 0xFF;
+        let Ok(mut seen) = EFFECTS.lock() else { return };
+        if seen.len() < 400 && !seen.contains(&(kind, flags, sort)) {
+            seen.push((kind, flags, sort));
+            let values: Vec<String> = (0..0x31).filter_map(|i| def.and_then(|d| get::<f32>(d + 4 * i)).filter(|v| *v != 0.0 && v.abs() > 0.0001 && v.abs() < 1e6).map(|v| format!("{:x}={v}", 4 * i))).collect();
+            log(&here(), &format!("effect {kind:08x} flags {flags:x} entity {entity:x} sort {sort:x} at {} ms: {}", unsafe { GetTickCount64() }, values.join(" ")));
+        }
+    }
+}
 unsafe extern "system" fn deadly(a: usize, who: usize, list: usize) {
     let go: extern "system" fn(usize, usize, usize) = std::mem::transmute(DEADLY_ON.load(Relaxed));
     let n = get::<u32>(list + 0x1C).unwrap_or(0) as usize;
+    if GAME.load(Relaxed) != 0 { note_effects(who, list, n) }
     let border = (0..n.min(64)).any(|k| {
         let entry = list + 0x20 + k * 0x78;
         get::<u32>(entry + 0x1C) == Some(BORDER)

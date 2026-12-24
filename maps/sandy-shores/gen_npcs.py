@@ -18,7 +18,7 @@ for k in list(A):
     for m in A[k]: A[m].add(k)
 for (a, b), (to, fro, mid) in list(W.items()): W.setdefault((b, a), (fro, to, mid))
 way = lambda a, b: (lambda w: 0 if w[0] and w[1] else 1 if w[0] else -1)(W.get((a, b), (1, 1, 0)))   # 1: only from a to b
-free = {frozenset((k, m)) for k in A for m in A[k]}; roads = []; laws = []
+free = {frozenset((k, m)) for k in A for m in A[k]}; roads = []; laws = []; cross = []   # cross: junctions on the way, where a car may turn off
 def bend(a, b, c):
     u, v = (b[0] - a[0], b[1] - a[1]), (c[0] - b[0], c[1] - b[1]); n = math.hypot(*u) * math.hypot(*v)
     return math.acos(max(-1, min(1, (u[0] * v[0] + u[1] * v[1]) / n))) if n else 9
@@ -37,7 +37,7 @@ while free and len(roads) < 70:
         if size(Q) > best[0]: best = (size(Q), Q, w)
     if best[0] < MIN: break
     K = best[1]; K = K[::-1] if any(way(a, b) < 0 for a, b in zip(K, K[1:])) else K   # one-way: the points go the way the cars go
-    roads.append([N[k] for k in K]); free -= best[2]; laws.append([(*W.get((a, b), (1, 1, 0)), HWY[a] and HWY[b]) for a, b in zip(K, K[1:])])
+    roads.append([N[k] for k in K]); cross.append([N[k] for k in K[1:-1] if len(A[k]) > 2 and not HWY[k]]); free -= best[2]; laws.append([(*W.get((a, b), (1, 1, 0)), HWY[a] and HWY[b]) for a, b in zip(K, K[1:])])
 def resample(P, step, where=None):
     D = [0.0]
     for a, b in zip(P, P[1:]): D.append(D[-1] + math.dist(a[:2], b[:2]))
@@ -48,13 +48,36 @@ def resample(P, step, where=None):
         f = (d - D[i]) / max(D[i + 1] - D[i], 1e-6); out.append(tuple(P[i][c] + (P[i + 1][c] - P[i][c]) * f for c in range(3))); where.append(i) if where is not None else None
     return out
 LANE = 5.5
+# where people walk: GTA V's own navigation mesh (cwx paths -> out/paths.txt). Pavement first; where there is none (Sandy Shores) the ground beside the road, never the road itself
+CELL = 4.0; GRID = collections.defaultdict(list)
+for l in open('D:/SANDY/out/paths_town.txt'):
+    q = l.split(); f, g = int(q[1]), int(q[2]); v = [area.place(*(float(c) for c in q[i:i + 3])) for i in range(3, len(q), 3)]
+    kind = 0 if g & 1024 else -1 if f & (64 | 128 | 8) or g & (64 | 4096) else 2 if f & 4 else 1   # road, no go, pavement, open ground
+    xs, ys = [c[0] for c in v], [c[1] for c in v]; e = (kind, v, sum(c[2] for c in v) / len(v))
+    for i in range(int(min(xs) // CELL), int(max(xs) // CELL) + 1):
+        for j in range(int(min(ys) // CELL), int(max(ys) // CELL) + 1): GRID[i, j].append(e)
+def what(x, y, z):   # kind of ground at a place; None = no mesh there (wall, fence, car park furniture)
+    best = None
+    for kind, v, h in GRID.get((int(x // CELL), int(y // CELL)), ()):
+        if abs(h - z) > 3.5: continue
+        inside_ = False
+        for a, b in zip(v, v[1:] + v[:1]):
+            if (a[1] > y) != (b[1] > y) and x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]: inside_ = not inside_
+        if inside_ and (best is None or kind == 0): best = kind
+    return best
+def footway(p, n, x0, sign):   # metres to the right of the line for a person on this side, or None. n = unit vector to the right
+    ks = [(x0 + sign * k * .5) for k in range(0, 27)]; w = [what(p[0] + n[0] * x, p[1] + n[1] * x, p[2]) for x in ks]
+    for want, gap in ((2, 1), (1, 3)):   # pavement half a metre in; open ground 1.5 m from the road
+        for i in range(gap, len(ks) - 1):
+            if w[i] == want and w[i + 1] in (1, 2) and 0 not in w[i - gap:i + 2] and None not in w[i - 1:i + 2]: return ks[i]
+    return None
 def lanes(to, fro, mid, hwy):   # metres to the right of the line: right lane, left lane, the same for the other direction, right edge, left edge
     if mid == 15: a = b = (1.8, 1.8); a = (0.0, 0.0) if not fro else a
     elif not fro: a = ((to - 1) / 2 * LANE, (to - 1) / 2 * LANE - (LANE if to > 1 else 0)); b = (0.0, 0.0)
     else: x = mid / 2 + LANE / 2; a = (x + (to - 1) * LANE, x + max(to - 2, 0) * LANE); b = (x + (fro - 1) * LANE, x + max(fro - 2, 0) * LANE)
     return a[0], a[1], -b[0], -b[1], a[0] + (3.4 if mid != 15 else 2.6), -(b[0] if fro else a[0]) - (3.4 if mid != 15 else 2.6)
 lines, sides, flags = [], [], []; Q, B, slot = [], [], []
-for K, law in zip(roads, laws):
+for K, law, C in zip(roads, laws, cross):
     idx = []; F = resample(K, 1.0, idx); S = []; X = [lanes(*law[i]) for i in idx]; Y = []
     for k in range(len(F)):
         w = [(math.exp(-(j / 5.0) ** 2 / 2), F[min(max(k + j, 0), len(F) - 1)]) for j in range(-15, 16)]; n = sum(a for a, _ in w); S.append(tuple(sum(a * q[c] for a, q in w) / n for c in range(3)))
@@ -66,7 +89,28 @@ for K, law in zip(roads, laws):
     for i, p in enumerate(P):
         while j < len(D) - 1 and D[j] < 4 * i: j += 1
         to, fro, mid, hwy = law[idx[j]]; town = any(math.dist(p[:2], t[:2]) < t[2] for t in TOWNS)
-        side.append([round(x, 1) for x in Y[j]]); flag.append((1 if to else 0) + (2 if fro else 0) + (4 if hwy else 0) + (8 if town and not hwy else 0) + (16 if mid == 15 else 0))
+        side.append([round(x, 1) for x in Y[j]]); flag.append((1 if to else 0) + (2 if fro else 0) + (4 if hwy else 0) + (8 if town and not hwy else 0) + (16 if mid == 15 else 0) + (32 if not hwy and any(math.dist(p[:2], c[:2]) < 7 for c in C) else 0))
+    way_ = []   # the two footways of this road, smooth, and only where they go on for a while
+    for col, sign in ((4, 1), (5, -1)):
+        f = []
+        for i, p in enumerate(P):
+            if not flag[i] & 8: f.append(None); continue
+            a, b = P[max(i - 1, 0)], P[min(i + 1, len(P) - 1)]; n = math.dist(a[:2], b[:2]) or 1; f.append(footway(p, ((b[1] - a[1]) / n, -(b[0] - a[0]) / n), side[i][col] - sign * 1.5, sign))
+        ok = [x is not None for x in f]
+        for i in range(1, len(f)):   # a jump of more than 3 m sideways in 4 m: another path begins
+            if ok[i] and f[i - 1] is not None and abs(f[i] - f[i - 1]) > 3: ok[i] = False
+        i = 0
+        while i < len(ok):
+            j = i
+            while j < len(ok) and ok[j]: j += 1
+            if j - i < 8:
+                for k in range(i, j): ok[k] = False
+            i = max(j, i + 1)
+        for i in range(len(P)):
+            if ok[i]: side[i][col] = f[i]
+            elif flag[i] & 8: flag[i] |= 64 if col == 4 else 128
+        way_.append(sum(ok) * 4)
+    print('footways', way_, end=' ')
     lines.append(P); sides.append(side); flags.append(flag)
     for i, p in enumerate(P):
         a, b = P[max(i - 1, 0)], P[min(i + 1, len(P) - 1)]; n = math.dist(a[:2], b[:2]) or 1; dx, dy = (b[0] - a[0]) / n, (b[1] - a[1]) / n; row = {}

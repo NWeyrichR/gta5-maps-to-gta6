@@ -39,3 +39,7 @@ Tested on 21 and 22 December 2026, at 1280x720 on an 8 GB card: 85 to 125 FPS in
 - Thin dark seams on some snow mounds.
 - Tile 16,-24 has too many triangles: its snow bushes have no collision.
 - The tests used the player's normal save. Autosave puts the character on the island.
+
+## A tile built whole while its detail file is still there
+
+A tile has two parts: `tiles` (seen from afar) and `detail` (small things, loaded close by). When only the first is rebuilt, everything small stands twice, which shows wherever a piece was replaced: GTA V's grey dumpster inside GTA VI's blue one. `remaster.sh` builds both. Files of a tile that the new build no longer makes (`_f`, `_g` ...) have to be moved away as well. Seen in the game on 24 December: one dumpster, one fence.

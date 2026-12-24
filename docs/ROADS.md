@@ -75,8 +75,32 @@ The manager is at `[image+0xA9E88C0]`; the grid is 60 columns x 80 rows of 512 m
 Since 23 December 2026 the script no longer steers. With GTA V's road nodes in the network **and** GTA V's collision in the list ([Static collision](STATIC-COLLISION.md)) the game does everything alone: turns at corners, waits at junctions, goes round obstacles, up to at least 250 m away.
 
 - Drivers: `TASK::TASK_VEHICLE_DRIVE_WANDER "h,h,f32,i32,i32->"` (driver, car, m/s, style 786603, 0). `TASK::SET_DRIVE_TASK_CRUISE_SPEED "h,f32->"` when the road changes.
-- People on foot: `TASK::TASK_WANDER_STANDARD "h,f32,i32->"` (person, 40000.0, 0).
+- People on foot: see [Footways](#footways). `TASK::TASK_WANDER_STANDARD "h,f32,i32->"` does not work on this map: in Paleto Bay none of 92 samples moved.
 - `PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS "h,b->"` must be **false**. With true, which the old script needed, nobody reacts to shots. With false they run away, drive off or shout, as in Leonida. `PED::IS_PED_FLEEING "h->b"` and `PED::IS_PED_RESPONDING_TO_THREAT "h->b"` tell when.
 - `VEHICLE::SET_DISABLE_SUPERDUMMY` and `ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG` are no longer needed.
 
 The script `vc2vi_npcs.luau` only decides how many there are, where they appear and disappear, and how fast a road is. It went from 962 to 690 lines.
+
+## Footways
+
+Status, 24 December 2026: generated and checked against the data; **not yet seen in the game**.
+
+**Problem.** People stood still in the road. Two causes: they were placed 3.4 m beside the middle of the lane, which is about 0.6 m beside the lane; and `TASK_WANDER_STANDARD` left them standing. We think it needs GTA VI's navigation mesh, which this map does not have. Around Sandy Shores most of them did move (98 of 141 samples), and we do not know why there and not in Paleto Bay.
+
+**GTA V knows where people walk.** Its navigation mesh (`.ynv`) has flags per polygon. `cwx paths <game> <out.txt> x0 y0 x1 y1` writes them: 2,147,800 polygons for this area.
+
+| Flag | Meaning |
+|---|---|
+| first number, 4 | pavement (1,363 polygons here, nearly all in Paleto Bay and one place at 4000 2500) |
+| first number, 64 / 128 | steep / water |
+| second number, 64 / 1024 / 4096 | inside a building / road / rails |
+
+`gen_npcs.py` (`footway`) looks sideways from every 4 m of road, up to 13 m, and takes the first pavement; without one, open ground at least 1.5 m from any road polygon. Places with no mesh (walls, fences) are not used, a footway is at least 32 m long, and one that jumps more than 3 m sideways ends there. Check: of 7,005 points, 0 lie on a road polygon.
+
+The person then gets `TASK::TASK_GO_STRAIGHT_TO_COORD` to a point 12 m further along, again when 5 m are left, and turns round where the footway ends. This is the script leading them, not the game's own pavement network (`pavement_nodes.rpf`), which is still to be studied.
+
+## Braking before a bend or junction
+
+Status: written; **speeds not yet measured in the game**.
+
+The speed for every point of a road was already worked out with braking distance, but the script asked for the *higher* value of the two directions. Before a bend that is the value of the cars coming out of it, so nobody braked. Now the car's direction is taken from its last two places, the lowest limit within the next 2 s of driving counts, and a car is asked every 30 ticks instead of 90. Junctions off the highway (nodes with more than two neighbours, flag 32) have a limit of 7.5 m/s.
