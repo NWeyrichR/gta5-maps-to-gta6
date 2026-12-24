@@ -174,3 +174,10 @@ The export cuts its area by tiles of 200 m, not by district, so a tile on the bo
 2. Name of the area behind the others in `out/areas.txt`, then `city_parts.sh`: all parts appear as `extract/city0`, `city1` ... and `AREA=city` reads them as one area.
 3. `add_textures.sh <area>`: only new names are added. The key of a texture in the pools comes from its name, so finished tiles keep working after the pools are made again.
 4. Build only the tiles the new area touches: here 48 new ones and 14 on the border.
+5. `finish_area.sh`: collision, far versions, lamps, roads, people, ladders, types and map files, all areas together. It stops at the first error; old files go to `out/old_*`.
+
+Lists that must be made again with every area, or the new part is silently missing or stops the build: sizes of the plants (`model_sizes.py`), ladders (`cwx ladders`), the list of maps for objects (`extract/props/maps.txt`), the lamps (`extract/city_lights.txt`).
+
+Result of the first joined area, 24 December 2026: 174 tiles, 1,072 files, 1.5 GB, 206 ladders, 14,568 lamps, 13,244 road nodes. The game runs at 56 to 93 fps on the beach streets while driving and 64 to 92 in Little Seoul. The empty edge has moved to the motorway towards the centre.
+
+The reader of the HD textures once filled the memory. It now runs with `DOTNET_GCHighMemPercent=0x3C` and `DOTNET_GCConserveMemory=7` and stays under 1 GB in what was watched.

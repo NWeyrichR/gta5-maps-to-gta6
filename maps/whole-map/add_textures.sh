@@ -16,14 +16,16 @@ for d in sorted(glob.glob(f'D:/GTAV/extract/{A}[0-9]/tex')):
 if new or not os.path.exists(f'D:/GTAV/out/tex_new_{A}.txt'): open(f'D:/GTAV/out/tex_new_{A}.txt','w',newline='\n').writelines(' '.join(l.split()[:3])+'\n' for l in new)
 t=O+'textures.new';open(t,'w').writelines(have.values());os.replace(t,O+'textures.txt');print('before',n0,'new',len(new),'all',len(have))
 P
-mkdir -p extract/hitex_$A; nice -n 10 /d/VC2VI/tools/cwx/bin8/cwx.exe hitex "D:/SteamLibrary/steamapps/common/Grand Theft Auto V Enhanced" D:/GTAV/out/tex_new_$A.txt D:/GTAV/extract/hitex_$A > out/hitex_$A.log 2>&1
+export DOTNET_GCHighMemPercent=0x3C DOTNET_GCConserveMemory=7 DOTNET_gcServer=0   # the reader of the HD copies once filled 16 GB
+mkdir -p extract/hitex_$A; grep -q "larger than ours" out/hitex_$A.log 2>/dev/null || nice -n 10 /d/VC2VI/tools/cwx/bin8/cwx.exe hitex "D:/SteamLibrary/steamapps/common/Grand Theft Auto V Enhanced" D:/GTAV/out/tex_new_$A.txt D:/GTAV/extract/hitex_$A > out/hitex_$A.log 2>&1
 grep "larger than ours" out/hitex_$A.log || { echo HD EXPORT DIED; tail -3 out/hitex_$A.log; exit 1; }
-python tools/cut_list.py all | tr -d '\r' | grep . > out/cut_all.txt; python - $A <<'P' || exit 1
-import sys
-new={l.split()[0] for l in open(f'D:/GTAV/out/tex_new_{sys.argv[1]}.txt')};bad=[l for l in open('D:/GTAV/out/cut_all.txt') if l.split(',')[0] not in new]
-print('cut-outs to repair',sum(1 for _ in open('D:/GTAV/out/cut_all.txt')),'not of this area',len(bad),bad[:3]);sys.exit(1 if bad else 0)
+python tools/cut_list.py all | tr -d '\r' | grep . > out/cut_raw.txt; python - $A <<'P' || exit 1
+import sys   # only textures of this area: what was repaired before is done, whatever the date of its file
+new={l.split()[0] for l in open(f'D:/GTAV/out/tex_new_{sys.argv[1]}.txt')};done=set(open('D:/GTAV/out/cut_done.txt').read().split());L=open('D:/GTAV/out/cut_raw.txt').read().split('\n')
+mine=[l for l in L if l and l.split(',')[0] in new];lost=[l for l in L if l and l.split(',')[0] not in new and l.split(',')[0] not in done]
+open('D:/GTAV/out/cut_all.txt','w',newline='\n').write(''.join(l+'\n' for l in mine));print('cut-outs to repair',len(mine),'done before',len([l for l in L if l])-len(mine)-len(lost),'of nobody',len(lost));sys.exit(1 if lost else 0)
 P
-xargs -r -a out/cut_all.txt -P 5 -n 6 nice -n 10 python tools/fix_alpha.py > out/alpha_n.txt 2>&1; n=$(grep -c Error out/alpha_n.txt); echo "alpha errors $n"; [ $n = 0 ] && mv out/cut_new.txt out/cut_done.txt || exit 1
+xargs -r -a out/cut_all.txt -P 5 -n 6 nice -n 10 python tools/fix_alpha.py > out/alpha_n.txt 2>&1; n=$(grep -c Error out/alpha_n.txt); echo "alpha errors $n"; [ $n = 0 ] && { mv out/cut_new.txt out/cut_done.txt; touch out/cut_done.txt; } || exit 1
 python - $A <<'P' || exit 1
 import os,sys
 O='D:/GTAV/extract/hitex/';R=f'D:/GTAV/extract/hitex_{sys.argv[1]}/';have={l.split()[0]:l for l in open(O+'textures.txt')};k=0
