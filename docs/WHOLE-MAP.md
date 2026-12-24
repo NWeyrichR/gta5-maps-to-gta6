@@ -1,6 +1,6 @@
 # The whole map of GTA V, area by area
 
-Started on 24 December 2026 with the beach (Vespucci, Santa Monica). Work in progress: nothing of it has run in the game yet.
+Started on 24 December 2026 with the beach (Vespucci, Santa Monica). It runs in the game, with sea, canals, roads, traffic and people. The neighbouring districts are next.
 
 Order of one area, each step with its script in `maps/whole-map/`:
 
