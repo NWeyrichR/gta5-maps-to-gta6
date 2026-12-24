@@ -17,4 +17,6 @@ if __name__ == '__main__':
     R = list(ThreadPoolExecutor(4).map(one, F)); B = [r for r in R if r[3]]
     for n, v, g, e in B[:12]: print(n, hex(v), hex(g), e[:6])
     print(len(F), 'files,', len(B), 'point at or past their end;', *[f'CRASH FILE {r[0]} {hex(r[1])} {hex(r[2])}' for r in R if r[1] == 0xec60])
-    sys.exit(bool(B))
+    empty = [a for a in sys.argv[1:] if not any(x.endswith('.zdr') for x in os.listdir(a))]   # a build that made nothing is not a good build
+    if empty: print('NOTHING IN', *empty)
+    sys.exit(bool(B or empty))

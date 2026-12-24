@@ -545,6 +545,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
 // (tools/make_water.py): "hole x0 y0 x1 y1" takes the stock sea away, "quad ..." adds a piece.
 const WATER_TABLE: usize = 0x92D_B3B0; // pointer to: +0 the pieces, +0x138 the cells: 60 columns x 68 rows of 12 bytes {f32 lowest, f32 highest height, i16 count, i16 first}
 const WATER_CELLS: usize = 0x140; // count and first of cell 0; its heights are 8 bytes before
+const WATER_SIDE: usize = 0xC158; // pointer to the side table: +0x10 one i16 per piece, -1 = none
 const PIECE: usize = 0x2C; // i16 x0 y0 x1 y1, +8 four opacities, +0x10 slope and offset of a triangle, +0x18 height, +0x1C type, +0x20 02020202, +0x29 flags
 type Piece = [u8; PIECE];
 struct Water {
@@ -633,34 +634,51 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
         lists.push((c, left));
     }
     // The game keeps one visibility bit per piece, for as many pieces as the stock table has: a piece with a higher number is drawn or not by
-    // whatever lies behind that list, and the water blinks. So ours take over the numbers of the open sea at the western edge of the world.
-    let need: usize = lists.iter().map(|l| l.1.len()).sum();
-    let (mut given, mut room) = (Vec::new(), 0usize);
-    for c in 0..SEA_COLUMNS * 68 {
-        if room >= need {
-            break;
+    // whatever lies behind that list, and the water blinks. So ours take over stock numbers: those of the cells we change, and if they are not
+    // enough, those of the open sea at the western edge of the world. Only numbers without an entry in the side table (-1) are used.
+    let side = ptr(table + WATER_SIDE)?;
+    let side = ptr(side + 0x10).filter(|p| readable(*p, 2 * total))?;
+    let plain = |n: usize| unsafe { ((side + 2 * n) as *const i16).read_unaligned() } == -1;
+    let mut order: Vec<usize> = (0..lists.len()).collect();
+    order.sort_by_key(|k| std::cmp::Reverse(lists[*k].1.len()));
+    let numbers = |edge: &[usize]| -> Option<Vec<usize>> {
+        let mut free = vec![false; total];
+        for c in lists.iter().map(|l| l.0).chain(edge.iter().copied()) {
+            let (count, first) = cell(c);
+            if count > 0 && first >= 0 {
+                (first as usize..(first + count) as usize).filter(|n| *n < total && plain(*n)).for_each(|n| free[n] = true);
+            }
         }
-        let (count, first) = cell(c);
-        if count <= 0 {
-            continue;
+        let mut runs: Vec<(usize, usize)> = Vec::new(); // first, count
+        for n in (0..total).filter(|n| free[*n]) {
+            match runs.last_mut() {
+                Some(r) if r.0 + r.1 == n => r.1 += 1,
+                _ => runs.push((n, 1)),
+            }
         }
-        if first as usize != room || lists.iter().any(|l| l.0 == c) {
-            return None; // not the table we know
+        let mut at = vec![0; lists.len()];
+        for k in &order {
+            let need = lists[*k].1.len();
+            if need > 0 {
+                let r = runs.iter_mut().filter(|r| r.1 >= need).min_by_key(|r| r.1)?; // the smallest run it fits in
+                at[*k] = r.0;
+                *r = (r.0 + need, r.1 - need);
+            }
         }
-        given.push(c);
-        room += count as usize;
-    }
-    if room < need {
-        return None;
-    }
+        Some(at)
+    };
+    let edge: Vec<usize> = (0..SEA_COLUMNS * 68).filter(|c| cell(*c).0 > 0 && !lists.iter().any(|l| l.0 == *c)).collect();
+    let (given, places) = match numbers(&[]) {
+        Some(at) => (Vec::new(), at),
+        None => (edge.clone(), numbers(&edge)?),
+    };
     let mut changed = Vec::new(); // cell, lowest and highest water in it, count, first
-    let mut at = 0;
-    for (c, left) in &lists {
+    for ((c, left), at) in lists.iter().zip(&places) {
+        let at = *at;
         let z = |p: &Piece| f32::from_le_bytes([p[0x18], p[0x19], p[0x1A], p[0x1B]]);
         let (lo, hi) = if left.is_empty() { (9999.0, 0.0) } else { left.iter().map(z).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z))) };
         changed.push((*c, lo, hi, left.len() as i16, at as i16));
         all[at..at + left.len()].copy_from_slice(left);
-        at += left.len();
     }
     if (0..60 * 68).any(|c| !writable(cells - 8 + 12 * c, 12)) {
         return None;
@@ -1107,6 +1125,14 @@ unsafe fn put_roads() {
         let cell = (manager + REGION + 8 * r.id as usize) as *mut usize;
         let ours = &*r.region as *const Region as usize;
         let there = cell.read_volatile();
+        if r.count == 0 {
+            // a square without a road of ours: taken off the game's list above, and what is loaded there is no longer found
+            if there != 0 {
+                cell.write_volatile(0);
+                ROADS_TAKEN.fetch_or(1 << (r.id % 60), Relaxed);
+            }
+            continue;
+        }
         if there == ours {
             continue;
         }
