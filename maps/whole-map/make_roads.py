@@ -65,8 +65,8 @@ for r in sorted(R):
             g=(0x400 if to and fro else 0)|(0x20 if 8 in (c,c2) else 0)|(0x40 if not d or not d2 else 0)|(lf&1 if not(to and fro) else 0)
             lb+=addr(k)+addr(m)+struct.pack('<3fIBBBBHH',w,0.0 if one or not(to and fro) else float(mid),0.0,g,0,0,to,fro,max(1,round(math.dist(N[k],N[m]))),road_code(k,m));nl+=1
     assert len(nb)==0x34*len(R[r]) and len(lb)%32==0;out+=[struct.pack('<3I',r,len(R[r]),len(lb)//32),nb,lb]
-# the squares round the map without a road of ours: empty, so that Leonida's cars do not drive over the beach and the sea
-empty=[q for q in ((y//512+40)*60+x//512+30 for y in range(-11264,9216,512) for x in range(-14336,7168,512)) if q not in R and 0<=q<4800]
+# the squares round the map without a road of ours: empty, so that Leonida's cars do not drive over the beach and the sea. Not further east: the save starts on the island there, on roads that are in use
+empty=[q for q in ((y//512+40)*60+x//512+30 for y in range(-11264,9216,512) for x in range(-14336,5120,512)) if q not in R and 0<=q<4800]
 out[0]=struct.pack('<I',len(R)+len(empty));out+=[struct.pack('<3I',q,0,0) for q in empty];print('empty squares',len(empty))
 open('D:/GTAV/out/roads.bin','wb').write(b''.join(out));print(len(R),'regions',len(N),'nodes',nl,'links; junctions and ends',len(joint),'; biggest region',max(map(len,R.values())))
 print(collections.Counter(kind(k)[0] for k in N))

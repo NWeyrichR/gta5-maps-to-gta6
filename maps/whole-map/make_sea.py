@@ -1,4 +1,4 @@
-"""make_sea.py [lakes]: the sea round Los Santos -> out/sea.txt for the plugin (holes and quads, as in make_water.py).
+"""make_sea.py [lakes] [canals]: the sea round Los Santos -> out/sea.txt for the plugin (holes and quads, as in make_water.py).
 Los Santos lies where GTA VI has Leonida, so the game's own sea has holes there. Inside GTA V's own sea box its shape is taken from water.xml; outside there is open sea up to X0..Y1.
 Only cells of 512 m that differ from the stock table (out/stock_water.txt, from sea_map.py) are given. lakes: the pieces of out/waterquads.txt as well."""
 import re,sys,collections
@@ -24,6 +24,7 @@ def outside(x,y):   # a cell without GTA V's box
 stock=collections.defaultdict(list)
 for l in open('D:/GTAV/out/stock_water.txt'): p=l.split();stock[int(p[-1])].append(p)
 L=[l.strip() for l in open('D:/GTAV/out/waterquads.txt') if l.startswith('quad')] if 'lakes' in sys.argv else []
+if 'canals' in sys.argv: L+=[l.strip() for l in open('D:/GTAV/out/canals.txt') if l.startswith('quad')]
 for l in L: p=l.split();CELL[key(p[1],p[2])].append(l)
 out=[];cells=same=0
 for x in range(X0,X1,S):

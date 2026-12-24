@@ -1104,6 +1104,21 @@ unsafe fn free_roads(manager: usize, roads: &[Road]) -> usize {
     ((manager + ROAD_LIST) as *mut u32).write_volatile(kept as u32);
     n - kept
 }
+/// While the game is still loading: our squares are taken off its list of road files as soon as that list is complete (the same length three
+/// times in a row), so that it never loads its own roads where ours go. Returns the number taken off.
+fn early_roads(seen: &mut (u32, u32)) -> Option<usize> {
+    let (base, roads) = ROAD.get()?;
+    let manager = ptr(base + ROADS)?;
+    let n = get::<u32>(manager + ROAD_LIST).filter(|n| *n > 0 && *n <= 4800)?;
+    *seen = if seen.0 == n { (n, seen.1 + 1) } else { (n, 0) };
+    if seen.1 < 3 {
+        return None;
+    }
+    let loaded = roads.iter().filter(|r| r.count > 0 && get::<usize>(manager + REGION + 8 * r.id as usize).is_some_and(|p| p != 0)).count();
+    let freed = unsafe { free_roads(manager, roads) };
+    log(&here(), &format!("{freed} of {n} road region(s) of the game taken off its list while loading; {loaded} of them loaded already"));
+    Some(freed)
+}
 /// In the game's own thread, every half second on our map: every region of ours that is not in place is put there as the game does it.
 unsafe fn put_roads() {
     let Some((base, roads)) = ROAD.get() else { return };
@@ -1126,18 +1141,16 @@ unsafe fn put_roads() {
         let ours = &*r.region as *const Region as usize;
         let there = cell.read_volatile();
         if r.count == 0 {
-            // a square without a road of ours: taken off the game's list above, and what is loaded there is no longer found
-            if there != 0 {
-                cell.write_volatile(0);
-                ROADS_TAKEN.fetch_or(1 << (r.id % 60), Relaxed);
-            }
-            continue;
+            continue; // a square without a road of ours: only taken off the game's list. One that is loaded is in use; without it the game closes (0x35EE372)
         }
         if there == ours {
             continue;
         }
         if there != 0 {
-            ROADS_TAKEN.fetch_or(1 << (r.id % 60), Relaxed); // the game's own region lies there: ours takes its place
+            // The game's own region is loaded there and cars drive on it: they keep numbers of its links, and with ours in its place the game
+            // closes (0x35EE372). So ours waits. early_roads() takes these regions off the list before the game loads them.
+            ROADS_TAKEN.fetch_or(1 << (r.id % 60), Relaxed);
+            continue;
         }
         cell.write_volatile(ours);
         nodes_new(manager, r.region.lists[0].0, r.count as u32);
@@ -1395,6 +1408,7 @@ fn run() {
         }
         Err(e) => log(&dir, &format!("slow motion of a death stays: {e}")),
     }
+    let (mut early, mut road_list) = (false, (0u32, 0u32));
     // The grid can be made again (new session), so keep looking; a pass is a few hundred reads.
     loop {
         if LEFT_OUT.load(Relaxed) != left_out {
@@ -1433,6 +1447,9 @@ fn run() {
             }
         }
         for _ in 0..20 {
+            if !early {
+                early = early_roads(&mut road_list).is_some();
+            }
             if let Some(s) = &scenery {
                 let n = apply_scenery(base, s);
                 if n > 0 {

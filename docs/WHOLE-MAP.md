@@ -37,7 +37,7 @@ What was wrong, and why:
 | bare floor on the pier | `v_65_main_ext3`: the city as seen out of an interior's window, made of far versions, lies on the real floor | same list, by name |
 | the first far versions were empty and passed the check | the export wrote one file per tile, `make_far.py` reads `mesh.txt` | far exports without `CWX_TILES`; a folder with no file now fails `check_end.py` |
 
-The changes are built but **not seen in the game yet** at the time of writing.
+The second run at 07:46 showed the sea, the marina, the pier in the water, no cars on the sand, no grey balls and the planks of the pier. It ran at 80 to 124 FPS.
 
 ### Numbers for many pieces of water
 
@@ -46,3 +46,30 @@ The game has one visibility bit per piece for the stock pieces only, so new piec
 ### The save notice stops the game
 
 In the first tour the game showed "could not autosave" and waited. Nothing of ours writes saves, and the cause is not known. Enter closes it; the R shown on screen did not work with sent keys.
+
+### Replacing roads: before the game loads them
+
+Three starts of the game ended in a crash (`0x35EE372`, `0x35EE00F`) until the order was right. A loaded square of roads must never be replaced or taken away: cars on it keep numbers of its links. In the north this never showed, because Leonida's own squares there are far from the start of the save. Now `early_roads()` in the plugin takes the squares off the game's list as soon as that list is complete (same length four times, 100 ms apart). Log: "756 of 784 road region(s) of the game taken off its list while loading; 0 of them loaded already". A square that is loaded all the same is left alone. `check_roads.py` checks a `roads.bin` (ids, ends at junctions, way back); it was clean in all three crashes, so the data was not the cause.
+
+### Canals, pools and fountains
+
+GTA V's `water.xml` has nothing for the Venice canals. Their water is a model with the shader `water_river`; pools use `water_poolenv`, fountains `water_fountain`, the foam on the beach `water_terrainfoam`. The tile builder leaves all of them out, so the canals were dry.
+
+1. `water_models.py beach` collects these triangles, `water_sheets.py` puts together what touches: 25 sheets.
+2. `make_canals.py` turns each into rectangles of the water table (squares of 4 m, small pools 1 m): 582 pieces. The rim reaches under the bank.
+3. In GTA V the canals lie at -0.5 and slope up to the sea's 0. A piece of the water table is level, so all of them lie at the sea's 0.3 here. The banks are at 1.1.
+4. `make_sea.py canals` adds them: 1,560 pieces.
+
+GTA V also has a sheet of collision at the height of rivers and canals (composite flag bit 27, `0x8000000`). `v_bound.py` had made solid ground of it: one would have walked on the canals. It is left out now, 228 triangles in 17 tiles. **The north has the same fault** in 17 tiles with 4,312 triangles; not rebuilt yet.
+
+### Grey houses for a few seconds
+
+After a jump of several hundred metres the houses and hedges are grey for some seconds, then the textures are there. Seen at the canals: grey after about 5 s, right after about 15 s. Nothing is missing in the files.
+
+### Traffic
+
+The roads alone bring no cars: the game's own spawners are Leonida's and are left out. As in the north, `vc2vi_npcs.luau` decides how many there are. `gen_npcs.py` for the beach takes the height of the road from the collision (`ground.py`) instead of from models with "road" in their name; on the beach's own streets nearly every point has ground now.
+
+Swimming in the canal at 1270 -960 is confirmed in the game (`IS_PED_SWIMMING` true, height -0.06).
+
+The first run with traffic had no cars: `vc2vi_npcs.luau` works only inside a box with the north's coordinates. `gen_npcs.py` now replaces the box, the depot and the models for the beach and stops if one of them is not found in the script. Cars: 18 of the 27 classic names that `IS_MODEL_A_VEHICLE` knows; people: ten of the game's own beach and street models.
