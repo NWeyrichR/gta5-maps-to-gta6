@@ -57,7 +57,8 @@ if os.path.exists(R + 'water.txt'):
         kind, x, y, z = l.split(); k, j, lod = WATER[kind]
         near.append(ent(f'water_{i}', (float(x), float(y), float(z)), lod, level(5) + ((0x20, 'Q', k), (0x44, 'I', j), (0x48, 'I', 0x180014))))
 key = {int(l.split(' ', 1)[0], 16): l.rstrip('\n').split(' ', 1)[1] for l in open(R + 'map_names.txt') if l.strip()}; os.makedirs(R + 'maps', exist_ok=True)
-import make_props; near += make_props.load()   # GTA VI's fences, bins ... as ordinary entities
+import make_props; _v = os.environ.get('VC2VI_VEG', 'none'); _r = [int(x) for x in _v.split(',')] if ',' in _v else None   # only where the tiles were built without GTA V's pieces
+near += make_props.load({(a, b) for a in range(_r[0], _r[1] + 1) for b in range(_r[2], _r[3] + 1)} if _r else None if _v == 'all' else set())   # GTA VI's fences, bins ... as ordinary entities
 # GTA VI's plants in place of GTA V's (make_veg.py). VC2VI_VEG: none, all, or a0,a1,b0,b1 (tiles)
 import make_map_veg, make_veg
 VEG = os.environ.get('VC2VI_VEG', 'none'); PLANTS = None

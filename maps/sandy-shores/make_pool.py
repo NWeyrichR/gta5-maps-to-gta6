@@ -32,17 +32,29 @@ def name_for(n,last):
         d=D6[a:a+60000]; k=mm3(np.concatenate([np.tile(np.frombuffer(b,'u1'),(len(d),1)),d],1)); w=np.flatnonzero(k>last[(k&U(3)).astype(int)])
         if len(w): return (b+d[w[0]].tobytes()).decode(),int(k[w[0]])
     raise SystemExit('no name for '+n)
+KIND={}
+def kinds():
+    """(bytes per block, width, height) -> how the game itself stores a texture of that size: (mode, near levels, levels, bits of word c above the place, word d).
+    The last two follow from the size alone (one value for each of the 311 kinds in the four pools), so they are copied. A combination of our own (mode 0 for a
+    512 x 512 BC1) loads too, but its far levels come out scrambled."""
+    if not KIND:
+        import collections; D=collections.defaultdict(collections.Counter)
+        for k in range(4):
+            for r in ttpf.read_pool_directory(G+REL%k)['records']:
+                a,b,c,d=struct.unpack('<4I',r); m,near,f=b>>23,b&7,b>>3&255
+                if 70<=f<=99 and m in(0,2,4,6): D[(8 if f in(70,71,72,79,80,81) else 16,(a&0x3FFF)+1,(a>>14&0x3FFF)+1)][(m,near,(a>>28)+near,c>>21,d)]+=1
+        KIND.update({k:v.most_common(1)[0][0] for k,v in D.items()})
+    return KIND
 def tiled(levels,w,h,fmt):
-    # the 64 KB rows of ttpf.py are the game's; VODKA's vtile mode 9 (standard swizzle) differs for 8-byte blocks and gives checkered surfaces
-    # mode 0: tiles of 64 KB, the up to three largest levels are the ones loaded close by; a texture that would fit in one such tile: mode 2, tiles of 4 KB, all levels at once
-    L=ttpf.Layout(w,h,len(levels),fmt,65536); near=min(3,sum(not l.tail for l in L.levels)) if L.tail or len(levels)==1 else 0
-    if not near: L=ttpf.Layout(w,h,len(levels),fmt,4096)
-    out=np.zeros(L.size,'u1'); pat=(ttpf.PATTERNS_64K if near else ttpf.PATTERNS_4K)[L.element.bit_length()-1]
+    q=kinds().get((8 if fmt in(71,80) else 16,w,h))
+    if not q or len(levels)<q[2]: q=(2,0,len(levels),0,0)   # no such size in the game, or too few levels: all of it at once
+    m,near,n,c,d=q; levels=levels[:n]; L=ttpf.Layout(w,h,n,fmt,65536 if m==0 else 4096)
+    out=np.zeros(L.size,'u1'); pat=(ttpf.PATTERNS_64K if m==0 else ttpf.PATTERNS_4K)[L.element.bit_length()-1]
     for l,data in zip(L.levels,levels):
         X,Y=np.arange(l.across),np.arange(l.down); xp=np.array([ttpf._part(pat,int(x)+l.tile_x,True) for x in X]); yp=np.array([ttpf._part(pat,int(y)+l.tile_y,False) for y in Y])
         at=(yp[:,None]|xp[None])+(0 if l.tail else l.offset+((Y//L.tile_down)[:,None]*(l.stored_across//L.tile_across)+(X//L.tile_across)[None])*L.tile)
         out[at[:,:,None]+np.arange(L.element)]=np.frombuffer(data,'u1').reshape(l.down,l.across,L.element)
-    return out.tobytes(),ttpf.level_pieces(L),near
+    return out.tobytes(),ttpf.level_pieces(L),q
 def one(a):
     n,path,w,h,lv,fmt=a; d=open(path,'rb').read(); e=8 if fmt in(71,80) else 16; L=[]; o=0
     for m in range(lv):
@@ -50,7 +62,7 @@ def one(a):
         if o+s>len(d) or min(w>>m,h>>m)<4: break
         L.append(d[o:o+s]); o+=s
     if not L: return n,None
-    try: return n,(w,h,fmt,len(L),*tiled(L,w,h,fmt))
+    try: return n,(w,h,fmt,*tiled(L,w,h,fmt))
     except ValueError as x: return n,str(x)
 def main():
     os.makedirs(OUT,exist_ok=True); T={}
@@ -61,14 +73,14 @@ def main():
             T[p[0].lower()]=(p[0].lower(),f'{r}/{p[0]}.bin',*map(int,p[1:5]))
     if len(sys.argv)>1: w={x.lower() for x in open(sys.argv[1]).read().split()}; T={k:v for k,v in T.items() if k in w}
     pools=[ttpf.read_pool_directory(G+REL%k) for k in range(4)]; last=np.array([p['keys'][-1] for p in pools],U); print(len(T),'textures',flush=True)
-    names={n:name_for(n,last) for n in sorted(T)}; print('named',flush=True)
+    import collections; C=collections.Counter(); names={n:name_for(n,last) for n in sorted(T)}; print('named',flush=True)
     F=[open(OUT+f'{k}.tmp','wb') for k in range(4)]; S=[open(OUT+f'{k}.small','w+b') for k in range(4)]; I=[[] for _ in range(4)]; O=open(OUT+'names.tmp','w'); bad=[]
     with ProcessPoolExecutor(5) as ex:
         for n,q in ex.map(one,[T[n] for n in sorted(T)],chunksize=16):
             if not q or isinstance(q,str): bad.append((n,q)); continue
-            w,h,fmt,lv,data,pieces,near=q; nm,key=names[n]; k=key&3; at=S[k].tell(); S[k].write(data) if near==0 else None
-            if near: at=F[k].tell(); F[k].write(data)
-            a=(w-1)|(h-1)<<14|(lv-near)<<28; b=near|fmt<<3|1<<21|(0 if near else 2)<<23; I[k].append((key,at,near,(a,b,0,0),pieces)); O.write(f'{n} {nm} {key:016x} {joaat(nm):08x} {w} {h} {fmt}\n')
+            w,h,fmt,data,pieces,(mode,near,lv,hc,hd)=q; nm,key=names[n]; k=key&3; at=S[k].tell(); S[k].write(data) if mode else None
+            if not mode: at=F[k].tell(); F[k].write(data); assert len(data)%65536==0
+            a=(w-1)|(h-1)<<14|(lv-near)<<28; b=near|fmt<<3|1<<21|mode<<23; I[k].append((key,at,not mode,(a,b,hc<<21,hd),pieces)); C[mode,near]+=1; O.write(f'{n} {nm} {key:016x} {joaat(nm):08x} {w} {h} {fmt}\n')
     O.close()
     for k,p in enumerate(pools):
         fs=os.path.getsize(G+REL%k); vs=p['virtual_size']; gap=-vs%65536; big=F[k].tell(); S[k].seek(0)
@@ -86,5 +98,5 @@ def main():
         open(OUT+f'{k}.idx.tmp','wb').write(b'VCP1'+struct.pack('<I',len(rel))+rel+struct.pack('<4Q4I',fs,vs,end,p['etpf'],n,len(keys),len(new),gap)+head+rec+np.array(keys,'<u8').tobytes()+st[[0,1,n//2,n-1]].tobytes()+np.array(new,'<u8').tobytes())
         print('pool',k,len(I[k]),'textures',round((end-vs)/1e6),'MB',flush=True)
     for k in range(4): os.replace(OUT+f'{k}.tmp',OUT+f'{k}.bin'); os.replace(OUT+f'{k}.idx.tmp',OUT+f'{k}.idx')
-    os.replace(OUT+'names.tmp',OUT+'names.txt'); print('left out',len(bad),bad[:8])
+    os.replace(OUT+'names.tmp',OUT+'names.txt'); print('left out',len(bad),bad[:8],'(mode, near):',dict(C))
 if __name__=='__main__': main()

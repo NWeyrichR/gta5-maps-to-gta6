@@ -18,11 +18,15 @@ Record (four u32):
 |---|---|
 | a | `(w-1) \| (h-1) << 14 \| (mips - near) << 28` |
 | b | `near \| format << 3 \| 1 << 21 \| mode << 23` |
-| c | low 21 bits: place of the data, in 4 KB pages |
-| d | 0 for the modes used here |
+| c | low 21 bits: place of the data, in 4 KB pages; the bits above depend on the size |
+| d | depends on the size |
 
-Mode 0: 64 KB tiles, `near` = up to 3 largest levels outside the tail. Mode 2: 4 KB tiles, `near` = 0.
-Records written this way are bit-identical to three stock 2048x2048 BC1 textures.
+Mode 0 has tiles of 64 KB, modes 2, 4 and 6 tiles of 4 KB. `near` = the largest levels, loaded only close by (mode 2: 0, everything at once).
+
+**Copy the combination the game uses for the size.** In the four pools every kind (mode, format, width, height, levels, near) has exactly one value for the
+upper bits of c and for d (311 kinds). Examples for 8-byte blocks: 512x512 = mode 6, near 3, 8 levels; 1024x1024 = mode 4, near 3; 256x256 = mode 4, near 1; 64x64 = mode 2.
+A combination of our own (mode 0, near 1 for a 512x512 BC1) loads, looks right close by, and has scrambled far levels: smeared graffiti, blank signs, checkered curtains.
+`make_pool.py` (`kinds`) reads the table from the installed game. The rebuilt pool still has to be seen in the game.
 
 ## 2. How the game looks a texture up
 
