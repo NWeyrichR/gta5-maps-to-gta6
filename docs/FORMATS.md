@@ -262,3 +262,18 @@ Lamp posts and signals are fragments (`.yft`). Their stiff parts are stored arou
 For a model with `HasSkin == 0`, move every vertex and normal by `Skeleton.Bones[BoneIndex].AbsTransform` before the place of the object. After that the arm is at 7.8 to 8.8 m. `cwx world2` does it and lists the models concerned in `boned.txt`; in two map files of Paleto Bay there were 19, among them signals, hydrants, bins, post boxes, a barrier and a gate.
 
 The map has to be exported and built again for this; that has not been done yet.
+
+### What GTA VI's own static models have
+
+Read from 270,963 types and their placements (`stock_types.py`, `stock_fields.py`):
+
+| Field of the type | Buildings | Far versions |
+|---|---|---|
+| +0x30 and +0x68 flags | `0x80` | `0x20000080` or `0x20000001` |
+| +0x6C | `0x10` | |
+| +0x74 texture name, +0x80 physics name | the model's own name | |
+| +0xA0 and +0xA8 | the same number, its own | |
+| +0xB0 | 1 | |
+| Placement +0x48 | `0x180094`, distance -1 | `0x180014`, distance as in the type |
+
+Flag `0x20000` makes a model an object (kind 4) and is not used for buildings. In memory: +0x84 `0x20` = has a physics name, +0x98 `0x10` = has streamed textures (from the index of the package, see [WHOLE-MAP.md](WHOLE-MAP.md)).

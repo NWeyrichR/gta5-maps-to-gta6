@@ -94,7 +94,7 @@ The next drive, with `counts` in place, did not crash in two minutes. Somebody o
 
 `make_lodlights.py` writes the beach's 5,778 lamps into the same pair of light files as the north's; all checks of `lodlight_check.py` pass. The script that fills in the lamp around the camera looks at all lamps in the north; with thousands it sorts them into squares of 100 m and looks at nine squares. Not seen at night yet.
 
-### Open: roads lose their texture
+### Roads without a picture: the hard disk
 
 At 1300 -1146 asphalt and kerb had no picture at all for more than a minute, with the player's own camera, while pavement, walls, bins and road markings were right. The same road was right a few minutes before. It is not video memory (5.9 of 8.1 GB in use). Known so far:
 
@@ -122,3 +122,46 @@ At 1300 -1146 asphalt and kerb had no picture at all for more than a minute, wit
 - `0xE9BE0(record, n)` adds n to the users (and makes the resource for the first one), `0x108700(record, n)` takes n away and gives the texture up at 0. `0x4E3C8A0(slot)` gives the number that shaders use.
 - Materials of models count 0x20 each, so one texture can have at most 2,047 of them in 16 bits. The user at `0x37790` counts 0x400, at most 63.
 - `tex_slots.py` shows the slots of the running game, `tex_life.py` the reads of one texture over time, `calls_with.py` the callers of a function with the values they pass.
+
+### Why streets stayed without a picture
+
+It was neither the number of slots nor the number of users (im_road_001 had 2 to 14). The four state bytes of a slot tell it: +0xC is the level that is wanted, +0xD the level that is there. Where the asphalt was plain, all its textures stood at `1, 0, 0` for half a minute: the first level asked for, nothing there. Where it was right they stood at `4, 4, 4`.
+
+`tex_queue.py` measures the wait. With the player standing still: ours half of them longer than 3.17 s, up to 7 s; the game's own 0.06 s.
+
+Our data was a file mapped into memory and given to DirectStorage as a source in memory. On the hard disk each 4 KB of it was a page fault of about 17 ms, one after the other, inside the copying of DirectStorage. At walking pace the queue kept up, at the pace of a car it never did. On an SSD this is hardly seen.
+
+Now:
+
+- the plugin opens `<k>.bin` with the game's own DirectStorage factory when the game opens the pool, and a request for our data is led to that file. It is read as the game's own files are.
+- `make_low.py` writes the first level of all textures (4 KB, 64 KB for the large formats) into `<k>.low`, 181 MB for the beach and the north's textures together; the plugin keeps it in memory. Run it after `make_pool.py`.
+
+A limit for the whole map, not reached yet: a record holds the place of a texture in 21 bits of 4 KB, so a pool can be 8 GB long, the game's own data included.
+
+### Still plain in places: loose models are not known to have textures
+
+With the reading fixed, a wait lasts 0.07 s, but at 1165 -1227 the asphalt stayed plain for as long as one stood there. No limit was reached (4,100 of 4,758 textures, 1.6 of 6.2 GB) and the waiting lists were empty: nobody asked for them.
+
+**The cause.** GTA VI does not look into a model to learn which textures it streams. The index of the package (RPF) holds that list for every model, as attribute `0x97C27D974803FFEC`. The chain, all read from the game (build 1.0.2.1, addresses from the image base):
+
+1. `0x258E220` registers a file, then `0x518C3E0` (handle, entry, device) looks for the list. Only a package is asked (device `+0x1D8` answers 9). If there is one, the file's bit is set in a table of the texture manager: `0x98CC308`, 16 bytes per module: bits, words, count.
+2. When the type is made, `0x50E6230` reads that bit and sets `0x10` at **+0x98** of the type in memory.
+3. The entity's node in the scene then has `0x40`, which is bit 43 of the marks in the list of visible things (`0x940BFF0`, 0x20 bytes each).
+4. `0x2200FC0` fills the manager's lists. It passes by everything without bit 43, except kinds 3 and 4 (mask `0x18` at `0x7129300`; kind 4 = objects, types with flag `0x20000`).
+
+VISE registers loose files through the game's `RawStreamer`, which is no package and has no index. So our buildings (kind 1) never got the bit. Their textures were put into the table once, when the model was loaded, and dropped after about 500 frames. Those that did work had `0x20000` left over from the template of the type file and counted as objects: that is why it looked random.
+
+**The fix.** The plugin follows `0x518C3E0` and sets the same bit for files of the `RawStreamer` (`listed` in `lib.rs`; the log says "loose models are known to have textures"). Everything after that is the game's own work.
+
+Measured at the same spot: before, no visible model of ours had bit 43 and every texture of tile 9 -53 was missing; after, all of them have it, and of the textures of that tile only a few names are not registered. A ride at 12 m/s and a drive through the streets had pictures everywhere, at 84 to 124 fps.
+
+**How it was found**, for the next time:
+
+- Compare with the game's own city: `stock_look.sh x y z` starts GTA VI without our map and reads the same lists. Every building there had the bit but a few.
+- `bit_split.py` compares two groups of entities bit by bit, `bit_types.py` prints their types. They must be run while only one of the maps is loaded, or one has to know which entities belong to whom.
+- `ZSPLIT=1` with `make_ny_ztyp.py` builds four variants of the type fields in one go; `split_seen.py` shows which did what. It ruled out the texture name (+0x74) and the physics name (+0x80, it sets `0x20` at +0x84).
+- Ideas that were wrong: a memory limit, clashing material keys, the type flag `0x80`, the flags of the placement (ours were right already).
+
+The tools: `tex_items.py`, `tex_mats.py`, `tex_trace.py`, `tex_wish.py`, `wish_files.py`, `record_files.py`, `visible.py`, `stock_types.py`, `stock_fields.py`, `find_bytes.py`, `refs.py`. With `vc2vi_debug.txt` the plugin writes who makes items (`0x2EAEB0`), new materials (`0x52F42A0`), wishes (`0x254250`) and records per entity (`0x62B9E0`).
+
+**Open:** the ground ends where the neighbouring districts begin.

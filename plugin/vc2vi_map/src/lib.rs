@@ -797,6 +797,41 @@ unsafe extern "system" fn set_health(call: *const *const u64) {
     go(call)
 }
 // Leads a function of the game through ours. first = its first whole instructions (5 bytes or more), none of which depends on its place.
+// ---- LOOSE FILES HAVE TEXTURES TOO ----
+// The index of a package holds, for every model, the list of its streamed textures (attribute 0x97C27D974803FFEC). When a file is registered, 0x518C3E0 (handle, entry, device)
+// sees whether there is one and sets the file's bit in the texture manager's table (0x98CC308: per module {bits, words, count}). From that bit the type gets +0x98 & 0x10 (0x50E6230),
+// the node in the scene gets 0x40, and only then the manager (0x2200FC0) looks after a building's textures. A loose file (RawStreamer) has no index, so its bit is set here.
+const LISTED: (usize, &[u8]) = (0x518_C3E0, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53]);
+static LISTED_ON: AtomicUsize = AtomicUsize::new(0);
+static LISTED_AT: AtomicUsize = AtomicUsize::new(0);
+static LISTED_N: AtomicUsize = AtomicUsize::new(0);
+const RAW_STREAMER: usize = 0x7BC_7FC0; // -> the device of loose files
+const MODULE_OF: usize = 0x4DA_2430; // (modules, count, handle) -> the module: +8 first handle, +0xC number
+const MODULES: usize = 0xABC_D200; // -> modules, +8 u16 count
+const HAS_TEXTURES: usize = 0x98C_C308;
+unsafe extern "system" fn listed(handle: u32, entry: u32, device: usize) {
+    let go: extern "system" fn(u32, u32, usize) = std::mem::transmute(LISTED_ON.load(Relaxed));
+    go(handle, entry, device);
+    let base = LISTED_AT.load(Relaxed);
+    if handle & 0xFFF_FFFF == 0xFFF_FFFF || device == 0 || Some(device) != get::<usize>(base + RAW_STREAMER) {
+        return;
+    }
+    let module_of: extern "system" fn(usize, u32, u32) -> usize = std::mem::transmute(base + MODULE_OF);
+    let module = module_of(*((base + MODULES) as *const usize), *((base + MODULES + 8) as *const u16) as u32, handle);
+    if module == 0 {
+        return;
+    }
+    let (first, number) = (*((module + 8) as *const u32), *((module + 0xC) as *const i32));
+    let row = base + HAS_TEXTURES + 16 * number as usize;
+    let (bits, count) = (*(row as *const usize), *((row + 0xC) as *const u32));
+    let k = handle.wrapping_sub(first) & 0x3F_FFFF;
+    if bits != 0 && k < count {
+        // only modules whose files can have textures own a row
+        (*((bits + 4 * (k as usize / 32)) as *const std::sync::atomic::AtomicU32)).fetch_or(1 << (k % 32), Relaxed);
+        LISTED_N.fetch_add(1, Relaxed);
+    }
+}
+
 unsafe fn lead(base: usize, rva: usize, first: &[u8], to: usize, way_on: &AtomicUsize) -> Result<(), &'static str> {
     let at = base + rva;
     if (0..first.len()).any(|k| get::<u8>(at + k) != Some(first[k])) {
@@ -1450,6 +1485,18 @@ fn run() {
     match unsafe { lead(base, WEAR.0, WEAR.1, wear as *const () as usize, &WEAR_ON) } {
         Ok(()) => log(&dir, "the border of the map does not break vehicles"),
         Err(e) => log(&dir, &format!("the border still breaks vehicles: {e}")),
+    }
+    if dir.join("vc2vi_debug.txt").exists() {
+        let _ = unsafe { lead(base, pool::ITEM.0, pool::ITEM.1, pool::item as *const () as usize, &pool::ITEM_ON) };
+        let _ = unsafe { lead(base, pool::NEW.0, pool::NEW.1, pool::fresh as *const () as usize, &pool::NEW_ON) };
+        pool::game_at(base);
+        let _ = unsafe { lead(base, pool::WISH.0, pool::WISH.1, pool::wish as *const () as usize, &pool::WISH_ON) };
+        let _ = unsafe { lead(base, pool::RECORD.0, pool::RECORD.1, pool::record as *const () as usize, &pool::RECORD_ON) };
+    }
+    LISTED_AT.store(base, Relaxed);
+    match unsafe { lead(base, LISTED.0, LISTED.1, listed as *const () as usize, &LISTED_ON) } {
+        Ok(()) => log(&dir, "loose models are known to have textures"),
+        Err(e) => log(&dir, &format!("loose models get no textures of their own: {e}")),
     }
     RECORD_AT.store(base + RECORD_OF.0, Relaxed);
     if (0..RECORD_OF.1.len()).all(|k| get::<u8>(base + RECORD_OF.0 + k) == Some(RECORD_OF.1[k])) {
