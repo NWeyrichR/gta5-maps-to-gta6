@@ -216,6 +216,7 @@ Position: value 0 = bits 8-31; value 1 = bits 32-47 (high) + 0-7 (low); value 2 
 
 - 0x40-byte record: +0 hash, +4 mark `meta` (`0x6D657461`), +0x08 constants, +0x10 textures, +0x20 parameters, **+0x39 draw bucket**, +0x3C mask `0xFF00 | 1 << bucket`, +0x3A size of the constants.
 - **Bucket 0** = opaque. **Bucket 3** = alpha test at 0.5 (trees, fences, decals). We found no gradual transparency: it is imitated with dithering.
+- A texture dictionary **without entries** needs 0 in both list pointers (`+0x20`, `+0x30` of the dictionary), as in the game's own files. Ours held the address where the lists would have started. In a file whose system page is not padded, that is exactly the end of the page, and the game stops at `0x4DA6315` when such a tile streams in, some seconds after the map appears. This only came up when all textures of a tile moved to the game's pools: 40 of 1204 files. With them repaired the whole map ran for over 20 minutes and through eight places. `check_end.py` looks for it and runs before every installation.
 - Every shader needs its **own copy** of the texture list. If shared, the game fixes the pointers twice and closes at `0x4DA6315`.
 - The other levels of detail must not point to a shader that does not exist: crash at `0x4FF082F`.
 - **Colour:** the common prop shader only uses the brightness of the texture and tints it with a palette, so everything turns grey. The soda machine's shader (`0x512937B5`) has a second layer in full colour, and that is the one we use.

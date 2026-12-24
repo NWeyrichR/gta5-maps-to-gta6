@@ -128,7 +128,7 @@ The trace is in `%APPDATA%\app.skuza.vodka\logs\launcher.log`; the number after 
 
 | Where | Cause found |
 |---|---|
-| `0x4DA6315` | pointer fixed twice (shared texture list) or badly packed file |
+| `0x4DA6315` | pointer fixed twice (shared texture list), pointer to the end of the page (empty texture list, see FORMATS.md) or badly packed file |
 | `0x19B5024` | RSC8 file compressed the wrong way |
 | `0x325379` | shader without the `meta` mark at +4 |
 | `0x4FF082F` | level of detail using a shader that does not exist |

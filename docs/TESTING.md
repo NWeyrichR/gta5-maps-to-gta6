@@ -43,3 +43,7 @@ Tested on 21 and 22 December 2026, at 1280x720 on an 8 GB card: 85 to 125 FPS in
 ## A tile built whole while its detail file is still there
 
 A tile has two parts: `tiles` (seen from afar) and `detail` (small things, loaded close by). When only the first is rebuilt, everything small stands twice, which shows wherever a piece was replaced: GTA V's grey dumpster inside GTA VI's blue one. `remaster.sh` builds both. Files of a tile that the new build no longer makes (`_f`, `_g` ...) have to be moved away as well. Seen in the game on 24 December: one dumpster, one fence.
+
+## The whole northern map with HD textures, 24 December 2026
+
+322 tiles rebuilt with textures from the pools, GTA VI's fences, bins and plants, and the parts of breakable objects on their bones. Installed size 7.4 GB before, 3.5 GB now. 1280x720: Paleto Bay 84 to 87 FPS, Sandy Shores 86 to 97. Lamp arms are at the top of the poles in Paleto Bay and Sandy Shores; traffic lights were not looked at yet.

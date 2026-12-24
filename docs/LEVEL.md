@@ -78,15 +78,28 @@ Still left of Leonida: its inland rivers and lakes, and part of its lights.
 
 ## The border also breaks vehicles
 
-Found on 24 December 2026, **not solved yet**. Outside GTA VI's own playable area the game wears a vehicle down until it stops. Test: `car_border.luau`, a parked car, health values from 0 to 1.
+Found and stopped on 24 December 2026. Outside GTA VI's own playable area the game wears a vehicle down until it stops. Test: `car_border.luau`, a parked car, health values from 0 to 1.
 
 | Place | Engine | Body | Player |
 |---|---|---|---|
 | 4900 6600 60, beyond the border | 0.026 after 5 s, 0 after 25 s; will not drive | 0.82 after 25 s | unhurt |
 | 4300 3950 60, control | 1 for 40 s | 1 | unhurt |
 
-`who_calls.py` puts a hardware breakpoint on up to four functions of the running game and prints the call stacks; it writes nothing to the code. During the damage these were **not** called: `0x2B831E0`, `0x5B3B140`, `0x1D64C00` (the way a script damages a part) and `0x4BC3070` (the effect list behind the border's death). The tool itself was checked on a function that is called all the time. Next: the effect routines that name the engine's hash `0xC647B0E0` (`0x4795880`, `0x479A670`, `0x479E8F0`).
+How it was found, with `who_calls.py` (hardware breakpoints on up to four functions of the running game, call stacks printed, nothing written to the code):
 
-Careful: letting go of the game with a breakpoint still pending ended it once. The tool now empties the queue first; that change has not been tried yet.
+1. The engine's health is worked out from a record per part; the damage is a number at `+0x10` of the record. `FOLLOW=` takes that address from the moment our test reads the health, and from then on watches who writes it.
+2. The writer is the ordinary damage routine: `0x2529B0` (amount times scale) and `0x2532C0`. It runs through a job, `0x5104AA0`, for all parts of a vehicle.
+3. `DUMP=` prints the event it works on. Two captures beyond the border agree in: source `0x402A95E0` at `+0x1328`, amount 200 at `+0x1800`, -1 at `+0x1804`, kind 8 at `+0x180C`.
 
-A plugin build that also logged effect kinds met two crashes while loading, both at `0x968724` (a table of 400 entries full). The build before it loaded at the first try. One trial each way does not prove the cause.
+**False trails.** `0x479A670` was called 48 times in one run and never in the control, and looked like the cause; in the next run the car broke without a single call. One run and one control are not enough. And the first dump showed the event of another object, because the breakpoint was not tied to our car.
+
+Who makes the event is still unknown. The plugin therefore stops it at the place where it becomes damage (`wear` in `lib.rs`): an event with exactly these four values gets scale 0, and the game's own routine goes its way for "no damage". 
+
+| Test with the plugin | Engine | Tank | Body |
+|---|---|---|---|
+| 45 s at 4900 6600 60 | 1 | 1 | 1 |
+| dropped from about 40 m in the town | 1 | 1 | 0.993 |
+
+So damage from a fall still arrives at the body. Ordinary damage to the engine (bullets, hard crashes) has not been tested with it.
+
+A plugin build that also logged effect kinds met two crashes while loading, both at `0x968724` (a table of 400 entries full). The logger is gone from the source.

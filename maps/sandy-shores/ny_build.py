@@ -867,9 +867,9 @@ def embed_shared(s, g, uses):
     ptrs = len(s)
     for _, tex in made:
         s.extend(struct.pack("<Q", 0x50000000 | tex))
-    td = P(sg + 8)
-    struct.pack_into("<QHHI", s, td + 0x20, 0x50000000 | keys, len(made), len(made), 0)
-    struct.pack_into("<QHHI", s, td + 0x30, 0x50000000 | ptrs, len(made), len(made), 0)
+    td = P(sg + 8)   # a dictionary without entries has no lists: 0, as in the game's own files. An address at the very end of the page stops the game at 0x4DA6315
+    struct.pack_into("<QHHI", s, td + 0x20, (0x50000000 | keys) if made else 0, len(made), len(made), 0)
+    struct.pack_into("<QHHI", s, td + 0x30, (0x50000000 | ptrs) if made else 0, len(made), len(made), 0)
 
 
 if __name__ == "__main__":
