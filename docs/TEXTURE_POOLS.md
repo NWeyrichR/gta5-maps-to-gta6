@@ -40,7 +40,7 @@ A texture parameter holds {pointer to a record `{6, 0, joaat}`, mm3_64 of the na
 
 ## 4. Order of the blocks inside a 64 KB tile
 
-Use the table in VISE's `ttpf.py` (`PATTERNS_64K`). It is **not** the standard swizzle: for 8-byte blocks (BC1, BC4) it differs from VODKA's `vtile` mode 9,
+Use the table in VISE's `ttpf.py` (`PATTERNS_64K`), but **with its last row corrected** (16-byte blocks: BC3, BC5; see the end of this file). It is **not** the standard swizzle: for 8-byte blocks (BC1, BC4) it differs from VODKA's `vtile` mode 9,
 and data tiled that way shows as a fine checker pattern in the game. 4 KB tiles are the standard swizzle (`vtile` mode 5) for every block size.
 
 A mistake worth remembering: large rectangles on every surface were not a tiling error. They were the soda machine's own textures: our models are made from
@@ -50,3 +50,18 @@ that prop, and setting bit 0 on the names left over from it made the game load t
 
 `make_pool.py` builds the added index and data, `pool_bit.py` corrects tiles built without bit 0, `plugin/vc2vi_map/src/pool.rs` serves them.
 With `plugins/vc2vi_debug.txt` present, the plugin logs how many of the added textures are in use.
+
+## Little squares on glass and asphalt: the order of the blocks (24 December 2026)
+
+Seen close up, some textures looked like a mosaic: the 4x4 blocks were all there, but in the wrong places. The block data itself is copied from GTA V without being compressed again.
+
+A texture is stored in tiles of 4 KB or 64 KB, and inside a tile the blocks follow a fixed order made of the bits of x and y. The table for that came from VISE's `ttpf.py`. One of its rows is wrong: 64 KB tiles (mode 0) with 16-byte blocks (BC3, BC5).
+
+| | bits from the lowest, after the 4 bits inside a block |
+|---|---|
+| was | y0 y1 x0 x1 y2 x2 y3 x3 y4 x4 y5 x5 |
+| right | x0 y0 x1 y1 y2 x2 y3 x3 y4 x4 y5 x5 |
+
+How it was found: `find_order.py` takes stock textures and tries the interleavings of the bits. The right one gives the smoothest picture. The difference between neighbouring blocks fell from 40.2 to 28.2; the next best had 29.3. The other seven cases (4 KB and 64 KB tiles, modes 0, 2, 4, 6, blocks of 8 and 16 bytes) were measured as well and are right as they are.
+
+Hit were textures with transparency of 1024x1024 and more: 790 of 21,163, among them shop windows and the main asphalts (`im_road_001`, `im_freeway_road001`). `fix_order.py` puts them in order inside finished pools, without building them again. The same change belongs into `PATTERNS_64K[4]` of `ttpf.py`.

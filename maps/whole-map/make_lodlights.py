@@ -183,18 +183,24 @@ def indoor(path=os.environ.get("INDOOR_LIGHTS", "D:/GTAV/extract/no_indoor.txt")
 
 def near_table(mine, inside, lib="D:/GTAV/out/phase_beach/lib"):
     """The game leaves out a distant lamp while the camera is within its range (a stock map has a real lamp there). The script draws an ordinary
-    light just then, so it needs the same lamps: x y z r g b range power, as modules of at most 200 KB; the last `inside` ones are indoors."""
-    rows = ["{%.2f,%.2f,%.2f,%d,%d,%d,%.2f,%.1f}," % (*l["p"], l["rgb"] & 255, l["rgb"] >> 8 & 255, l["rgb"] >> 16 & 255, l["range"], l["power"]) for l in mine]; parts, size = [[]], 0
-    for r in rows:
+    light just then, so it needs the same lamps. One text per square of 100 m (key = floor(x/100)*1000 + floor(y/100)): "x,y,z,r,g,b,range,power[,1];..."
+    with 1 = indoors. The script reads only the squares round the camera: 30,000 lamps as tables made the game stand still for seconds."""
+    sq = {}
+    for n, l in enumerate(mine):
+        x, y, z = l["p"]; k = math.floor(round(x, 2) / 100) * 1000 + math.floor(round(y, 2) / 100)
+        sq.setdefault(k, []).append("%.2f,%.2f,%.2f,%d,%d,%d,%g,%g%s" % (x, y, z, l["rgb"] & 255, l["rgb"] >> 8 & 255, l["rgb"] >> 16 & 255, round(l["range"], 2), round(l["power"], 1), ",1" if n >= len(mine) - inside else ""))
+    parts, size = [[]], 0
+    for k, q in sorted(sq.items()):
+        r = '[%d]="%s",' % (k, ";".join(q))
         if size + len(r) > 200000: parts.append([]); size = 0
         parts[-1].append(r); size += len(r) + 1
     os.makedirs(lib, exist_ok=True)
     for f in os.listdir(lib):
         if f.startswith("vc2vi_data_"): os.remove(f"{lib}/{f}")
     for k, q in enumerate(parts, 1): open(f"{lib}/vc2vi_data_lamps_{k}.luau", "w", newline="\n").write("return {\n" + "\n".join(q) + "\n}\n")
-    t = open("D:/GTAV/tools/luau_beach.luau", encoding="utf-8").read(); assert "--LAMPS--" in t and "@INSIDE" in t
-    t = t.replace("@INSIDE", str(inside)).replace("--LAMPS--", "\n".join(f'for _, l in ipairs(require("vc2vi_data_lamps_{k}")) do table.insert(CLOSE_LAMPS, l) end' for k in range(1, len(parts) + 1)))
-    open("D:/GTAV/out/phase_beach/vc2vi_beach.luau", "w", encoding="utf-8", newline="\n").write(t); print(len(rows), "lamps,", inside, "indoors,", len(parts), "modules, script", len(t))
+    t = open("D:/GTAV/tools/luau_beach.luau", encoding="utf-8").read(); assert "--LAMPS--" in t
+    t = t.replace("--LAMPS--", "\n".join(f'for k, text in pairs(require("vc2vi_data_lamps_{k}")) do LAMP_TEXT[k] = text end' for k in range(1, len(parts) + 1)))
+    open("D:/GTAV/out/phase_beach/vc2vi_beach.luau", "w", encoding="utf-8", newline="\n").write(t); print(len(mine), "lamps,", inside, "indoors,", len(parts), "modules, script", len(t))
 
 
 def main():

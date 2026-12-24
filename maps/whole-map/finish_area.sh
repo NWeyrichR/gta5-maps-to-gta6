@@ -1,7 +1,8 @@
 #!/bin/bash
 # finish_area.sh: after remaster.sh of the tiles in out/redo.txt (-> out/redo): collision, far versions, lamps, roads, people and the map files for all areas of out/areas.txt together. Game closed. Old files go to out/old_*.
-cd /d/GTAV || exit 1; T=$(date +%s); AR=$(cat out/areas.txt); stop() { echo "STOPPED: $*"; exit 1; }
+set -o pipefail; cd /d/GTAV || exit 1; T=$(date +%s); AR=$(cat out/areas.txt); stop() { echo "STOPPED: $*"; exit 1; }
 tasklist | grep -qi "^vodka.exe" && stop game is open; grep -q "^check 0" out/build_area.log || stop tiles not checked
+if [ "${FROM:-}" != lamps ]; then   # FROM=lamps: collision and far versions are done
 # collision
 PROPS=1 python tools/v_bound.py split 2>&1 | tail -2 | cut -c1-200
 ls out/vb/split | sed 's/.npy//' | PROPS=1 xargs -P 4 -n 6 nice -n 10 python tools/v_bound.py build > out/vb.log 2>&1; n=$(grep -ciE 'error|traceback' out/vb.log); echo "COLLISION $(ls out/vb/zbn | wc -l) of $(ls out/vb/split | wc -l) errors $n $(date +%T)"; [ $n = 0 ] || stop collision
@@ -23,11 +24,12 @@ P
 echo "new far cut-outs $(wc -l < out/cut_far.txt)"; tr -d '\r' < out/cut_far.txt | xargs -r -P 4 -n 6 nice -n 10 python tools/fix_alpha.py > out/alpha_far.txt 2>&1; [ $(grep -c Error out/alpha_far.txt) = 0 ] || stop far cut-outs
 # far versions
 mkdir -p out/old_far_$T; mv out/far/* out/old_far_$T/; mkdir -p out/far/zdr out/far/logs
-nice -n 10 python tools/make_far.py $AR || stop make_far; JOBS=4 bash tools/build_far.sh | tee out/far_build.log; grep -q FAIL out/far_build.log && stop far models
+nice -n 10 python tools/make_far.py $AR || stop make_far; JOBS=4 bash tools/build_far.sh | tee out/far_build.log; if grep -q FAIL out/far_build.log; then grep FAIL out/far_build.log | awk '{print $2}' > out/far_again.txt; echo "once more: $(wc -l < out/far_again.txt)"; ONLY=out/far_again.txt JOBS=1 bash tools/build_far.sh | tee out/far_build.log; fi; grep -q FAIL out/far_build.log && stop far models
 python tools/check_end.py out/far/zdr > out/check_far.txt 2>&1 || stop far check
+fi
 # lamps, roads, people
-for a in $AR; do cat extract/$a[0-9]/lights.txt; done > extract/city_lights.txt; LAMPS=D:/GTAV/extract/city_lights.txt python tools/make_lodlights.py 752494000 752498000 out/lights | tail -1 && python tools/lodlight_check.py 2>&1 | tail -3 | cut -c1-200 || stop lamps
-python tools/make_roads.py | head -2 && cp out/roads.bin out/phase_beach/vc2vi_roads.bin || stop roads; python tools/gen_npcs.py 2>&1 | tail -1
+for a in $AR; do cat extract/$a[0-9]/lights.txt; done > extract/city_lights.txt; LAMPS=D:/GTAV/extract/city_lights.txt python tools/make_lodlights.py 752494000 752498000 out/lights | tail -1 && python tools/lodlight_check.py > out/lamp_check.txt 2>&1; tail -1 out/lamp_check.txt | cut -c1-200; grep -q 'all checks passed' out/lamp_check.txt || stop lamps
+python tools/make_roads.py > out/roads.log && head -2 out/roads.log && cp out/roads.bin out/phase_beach/vc2vi_roads.bin || stop roads; python tools/gen_npcs.py 2>&1 | tail -1
 # the new tiles take their places
 O=out/old_redo_$T; mkdir -p $O/tiles $O/detail
 while read x y; do for d in "tiles ss" "detail sd"; do set -- $d; b=vc2vi_$2_${x}_m${y#-}; for f in out/ny/$1/$b.zdr out/ny/$1/${b}_*.zdr; do [ -e $f ] && mv $f $O/$1/; done; for f in out/redo/$1/$b.zdr out/redo/$1/${b}_*.zdr; do [ -e $f ] && mv $f out/ny/$1/; done; done; done < <(tr -d '\r' < out/redo.txt)

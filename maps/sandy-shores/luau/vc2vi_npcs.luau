@@ -86,11 +86,12 @@ local function read_road(k)
     end
     local fast = 0
     for _, x in ipairs(X) do if bit32.band(x[7], 4) > 0 then fast += 1 end end
-    R[k] = { fast = fast > #X / 2, X = X, P = P, G = G, at = A, len = A[#P], T = T, box = box, L = { [1] = {}, [-1] = {} } }
+    return { fast = fast > #X / 2, X = X, P = P, G = G, at = A, len = A[#P], T = T, box = box, L = { [1] = {}, [-1] = {} } }
 end
+local coming, coming_no = nil, nil -- a road that is read, but whose speeds are not known yet: only speed_road() sees it
 local function pick(k)
     if k == road_no then return end
-    local q = R[k]
+    local q = R[k] or coming_no == k and coming
     road_no, ROAD, GROUND, ACROSS, at, LEN, TURN, LIMIT = k, q.P, q.G, q.X, q.at, q.len, q.T, q.L
 end
 local function wrap(a) return (a + math.pi) % (2 * math.pi) - math.pi end
@@ -296,7 +297,7 @@ local function answer(fn, sig, ...) local ok, v = call(fn, sig, ...) return ok a
 local function upset(p) return answer("PED::IS_PED_FLEEING", "h->b", p) or answer("PED::IS_PED_RESPONDING_TO_THREAT", "h->b", p) end
 local function cruise(o) -- speed for the road the car is on now
     local best, off = nil, 14.0
-    for k, q in ipairs(R) do
+    for k, q in pairs(R) do
         local b = q.box
         if o.x > b[1] - 14 and o.x < b[3] + 14 and o.y > b[2] - 14 and o.y < b[4] + 14 then
             pick(k)
@@ -384,7 +385,7 @@ end
 -- a road near the player that has room, the nearest one most often
 local function choose(px, py)
     local best, bw = nil, 0
-    for k, q in ipairs(R) do
+    for k, q in pairs(R) do
         local b = q.box
         if px > b[1] - 250 and px < b[3] + 250 and py > b[2] - 250 and py < b[4] + 250 then
             pick(k)
@@ -398,7 +399,7 @@ end
 local many = CARS
 local function begin(px, py)
     many = CARS
-    for _, q in ipairs(R) do
+    for _, q in pairs(R) do
         local b = q.box
         if q.fast and px > b[1] - 150 and px < b[3] + 150 and py > b[2] - 150 and py < b[4] + 150 then many = FAST_CARS break end
     end
@@ -576,16 +577,51 @@ local function make()
     end
 end
 
--- all roads at once take longer than a script may run in one go: each tick prepares half a road
-local prepared = 0
+-- Only the roads near the player are read: all roads of a city do not fit in the memory a script may have (16 MB), and
+-- close to that limit the game stood still for many seconds. Each road's text starts with its box, so that far ones stay text.
+local BOX = {}
+for k, q in ipairs(ROADS) do
+    local b = string.split(q[4], ",")
+    BOX[k] = { tonumber(b[1]), tonumber(b[2]), tonumber(b[3]), tonumber(b[4]) }
+end
+local NEAR, FAR = 500.0, 800.0 -- metres from a road's box: read it, forget it (cars go at 345)
+local function box_off(b, x, y)
+    return math.max(b[1] - x, x - b[3], b[2] - y, y - b[4], 0)
+end
+local function in_use(k)
+    if busy and busy.road == k then return true end
+    for _, o in ipairs(list) do if o.road == k then return true end end
+    return false
+end
+-- true = this tick was used up: a road was read, or its speeds were worked out
+local function roads_near(px, py)
+    if coming then
+        speed_road(coming_no)
+        R[coming_no] = coming
+        coming, coming_no = nil, nil
+        return true
+    end
+    for k in pairs(R) do
+        if box_off(BOX[k], px, py) > FAR and not in_use(k) then
+            R[k] = nil
+            if road_no == k then road_no = nil end
+            break -- one at a time
+        end
+    end
+    local best, off = nil, NEAR
+    for k, b in ipairs(BOX) do
+        if not R[k] then
+            local d = box_off(b, px, py)
+            if d < off then best, off = k, d end
+        end
+    end
+    if not best then return false end
+    coming, coming_no = read_road(best), best
+    return true
+end
 local turn_of = 0 -- whose turn it is in the list
 vise.on_tick(function()
     tick += 1
-    if prepared < 2 * #ROADS then
-        prepared += 1
-        if prepared % 2 == 1 then read_road(prepared // 2 + 1) else speed_road(prepared // 2) end
-        return
-    end
     if vise.input.just_pressed("F12") then
         on = not on
         log(on and "on" or "off")
@@ -603,6 +639,7 @@ vise.on_tick(function()
     if ok3 and ok4 then cam = { cx, cy, -math.sin(rz), math.cos(rz) } end
     if busy then make() end
     if not px then return end
+    if (coming or tick % 10 == 0) and roads_near(px, py) then return end
     local t = now()
     local dt = math.clamp(t - (last_t or t), 0, 0.1)
     last_t = t

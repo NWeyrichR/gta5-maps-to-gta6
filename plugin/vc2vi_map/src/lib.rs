@@ -787,9 +787,17 @@ unsafe extern "system" fn set_health(call: *const *const u64) {
         IS_DEAD => return DEAD_AT.store(GetTickCount64(), Relaxed),
         ON_OUR_MAP => {
             HERE_AT.store(GetTickCount64(), Relaxed);
+            let t = std::time::Instant::now();
             make_areas();
+            let areas = t.elapsed().as_millis();
             put_roads();
-            return put_ground();
+            let roads = t.elapsed().as_millis();
+            put_ground();
+            let all = t.elapsed().as_millis();
+            if all > 50 {
+                log(&here(), &format!("slow signal: areas {areas} ms, roads {} ms, collision {} ms", roads - areas, all - roads));
+            }
+            return;
         }
         _ => {}
     }
@@ -1262,22 +1270,38 @@ unsafe fn put_ground() {
     }
     let register: extern "system" fn(*mut u32, u32) = std::mem::transmute(base + REGISTER);
     let (mut put, mut failed, mut next) = (0, 0, usize::MAX);
+    // Whether memory may be read is asked for once per block of 1024 files and once per name: every question costs time, and 65,000 files with a question
+    // per letter made the game stand still for seconds.
+    let by_name: std::collections::HashMap<&str, &_> = all.iter().map(|g| (g.name.as_str(), g)).collect();
+    let (mut block, mut whole) = (0, false);
+    let mut in_register = 0u128;
     for i in start..0x1_0000usize {
         if put + failed == AT_ONCE {
             next = i;
             break;
         }
-        let Some(block) = ptr(device + 0x25A8 + 8 * (i >> 10)) else { break };
+        if i == start || i & 0x3FF == 0 {
+            let Some(b) = ptr(device + 0x25A8 + 8 * (i >> 10)) else { break };
+            block = b;
+            whole = readable(b, 0x30 * 0x400);
+        }
         let entry = block + 0x30 * (i & 0x3FF);
-        if get::<u64>(entry) != Some(0x2F_3843_5352) {
+        let kind = if whole { Some((entry as *const u64).read_unaligned()) } else { get::<u64>(entry) };
+        if kind != Some(0x2F_3843_5352) {
             continue; // "RSC8", version 47: collision
         }
         let Some(at) = ptr(entry + 0x20) else { continue };
-        let path: String = (0..260).map_while(|i| get::<u8>(at + i).filter(|c| *c != 0)).map(char::from).collect::<String>().to_lowercase();
+        let path: String = if readable(at, 260) {
+            (0..260).map(|i| *((at + i) as *const u8)).take_while(|c| *c != 0).map(char::from).collect::<String>().to_lowercase()
+        } else {
+            (0..260).map_while(|i| get::<u8>(at + i).filter(|c| *c != 0)).map(char::from).collect::<String>().to_lowercase()
+        };
         let name = path.rsplit('/').next().unwrap_or("").trim_end_matches(".zbn");
-        let Some(g) = all.iter().find(|g| g.name == name) else { continue };
+        let Some(g) = by_name.get(name) else { continue };
         let mut index = u32::MAX;
+        let t = std::time::Instant::now();
         register(&mut index, i as u32);
+        in_register += t.elapsed().as_micros();
         let slot = (index & 0x3F_FFFF).wrapping_sub(first & 0x3F_FFFF) as usize;
         let slots = get::<u32>(store + 0x9C).unwrap_or(0) as usize;
         let arrays: Vec<usize> = [0xC8, 0xE0, 0x100, 0x110, 0x120, 0x130].iter().filter_map(|o| ptr(store + o)).collect();
@@ -1299,6 +1323,9 @@ unsafe fn put_ground() {
     let failed = GROUND_FAILED.fetch_add(failed, Relaxed) + failed;
     if next == usize::MAX {
         log(&here(), &format!("collision: {put} of {} file(s) of ours in the game's list, {failed} failed", all.len()));
+    }
+    if in_register > 50_000 {
+        log(&here(), &format!("collision: the game's own registering took {} ms for {} file(s)", in_register / 1000, AT_ONCE));
     }
     GROUND_NEXT.store(next, Relaxed);
 }
@@ -1330,10 +1357,16 @@ unsafe extern "system" fn deadly(a: usize, who: usize, list: usize) {
 const WEAR: (usize, &[u8]) = (0x25_29B0, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53]);
 static WEAR_ON: AtomicUsize = AtomicUsize::new(0);
 static WORN: AtomicUsize = AtomicUsize::new(0);
+static WEAR_SEEN: AtomicUsize = AtomicUsize::new(0); // with vc2vi_debug.txt: what the first damages are
 unsafe extern "system" fn wear(a: usize, scale: f32, event: usize, part: usize, out: usize) {
     let go: extern "system" fn(usize, f32, usize, usize, usize) = std::mem::transmute(WEAR_ON.load(Relaxed));
     let at = |o: usize| ((event + o) as *const u32).read_unaligned(); // the function itself reads these fields next
     let border = at(0x1328) == 0x402A_95E0 && at(0x180C) == 8 && at(0x1800) == 200f32.to_bits() && at(0x1804) == (-1f32).to_bits();
+    let amount = f32::from_bits(at(0x1800));
+    if amount >= 5.0 && WEAR_SEEN.load(Relaxed) < 400 && here().join("vc2vi_debug.txt").exists() {
+        WEAR_SEEN.fetch_add(1, Relaxed);
+        log(&here(), &format!("wear: source {:08x} kind {} amount {amount} other {} scale {scale} part {part:x}\r\n", at(0x1328), at(0x180C), f32::from_bits(at(0x1804))));
+    }
     if border && WORN.fetch_add(1, Relaxed) == 0 {
         log(&here(), "the border wanted to break a vehicle and was stopped");
     }

@@ -29,12 +29,21 @@ def walk(a, b):
         if not o or min(o)[0] > .9: return P, used
         m = min(o)[1]; one = one or way(P[-1], m); used.add(frozenset((P[-1], m))); P.append(m)
 size = lambda P: sum(math.dist(N[a][:2], N[b][:2]) * (3 if HWY[a] and HWY[b] else 1) for a, b in zip(P, P[1:]))   # a short piece of highway counts as well
+order = sorted(free, key=lambda e: (-math.dist(*(N[k][:2] for k in sorted(e))), sorted(e)))   # ties always in the same order, or the heights are looked up again (minutes)
+memo = {}; by_node = collections.defaultdict(set)   # a walk only changes when a link at one of its nodes is taken
+def longest(e):
+    if e not in memo:
+        a, b = sorted(e); P, u = walk(a, b); Q, w = walk(P[-1], P[-2]) if len(P) > 1 else (P, u); memo[e] = (size(Q), Q, w)
+        for k in {*P, *Q}: by_node[k].add(e)
+    return memo[e]
 while free and len(roads) < 160:
     best = (0, None, None); done = set()
-    for e in sorted(free, key=lambda e: -math.dist(*(N[k][:2] for k in e))):
-        if e in done: continue
-        a, b = e; P, u = walk(a, b); Q, w = walk(P[-1], P[-2]) if len(P) > 1 else (P, u); done |= w
-        if size(Q) > best[0]: best = (size(Q), Q, w)
+    for e in order:
+        if e in done or e not in free: continue
+        r = longest(e); done |= r[2]
+        if r[0] > best[0]: best = r
+    for k in {k for e in best[2] or () for k in e}:
+        for e in by_node.pop(k, ()): memo.pop(e, None)
     if best[0] < MIN: break
     K = best[1]; K = K[::-1] if any(way(a, b) < 0 for a, b in zip(K, K[1:])) else K   # one-way: the points go the way the cars go
     roads.append([N[k] for k in K]); cross.append([N[k] for k in K[1:-1] if len(A[k]) > 2 and not HWY[k]]); free -= best[2]; laws.append([(*W.get((a, b), (1, 1, 0)), HWY[a] and HWY[b], SPEC[a] or SPEC[b]) for a, b in zip(K, K[1:])])
@@ -122,6 +131,7 @@ txt = []
 import hashlib, pickle   # ten minutes of work: kept for the same points and the same meshes
 cache = 'D:/GTAV/out/npc_heights.pkl'; key = hashlib.sha1(repr((Q, B, 1.6)).encode()).hexdigest() + 'collision'
 old = pickle.load(open(cache, 'rb')) if os.path.exists(cache) else (None, None)
+if os.environ.get('ONLYKEY'): print(key, len(lines)); raise SystemExit   # test: the same twice?
 H = old[1] if old[0] == key else ground.heights(Q, B, 1.6, 1.6)
 if old[0] != key: pickle.dump((key, H), open(cache, 'wb'))
 at = 0
@@ -138,7 +148,7 @@ for P, side, flag in zip(lines, sides, flags):
         out, last = [], [0] * len(rows[0])
         for r in rows: out.append(','.join(str(a - b) if a != b else '' for a, b in zip(r, last))); last = r
         return ';'.join(out)
-    txt.append('    { "' + '",\n      "'.join((pack([(round(p[0] * 10), round(p[1] * 10), round(p[2] * 100)) for p in P]), pack([[round(x * 100) for x in g] for g in G]), pack([[round(x * 10) for x in q] + [f] for q, f in zip(side, flag)]))) + '" },')
+    txt.append('    { "' + '",\n      "'.join((pack([(round(p[0] * 10), round(p[1] * 10), round(p[2] * 100)) for p in P]), pack([[round(x * 100) for x in g] for g in G]), pack([[round(x * 10) for x in q] + [f] for q, f in zip(side, flag)]), ','.join(str(round(v)) for v in (min(p[0] for p in P), min(p[1] for p in P), max(p[0] for p in P), max(p[1] for p in P))))) + '" },')
 # VISE takes at most 256 KB per script: the roads go into modules of their own (scripts/lib)
 parts = [[]]
 for t in txt:
