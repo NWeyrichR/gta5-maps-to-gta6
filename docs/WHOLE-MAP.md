@@ -188,6 +188,35 @@ With the centre (236 tiles, 1,721 files, 555 ladders, 29,626 lamps, 160 roads) t
 
 - **Traffic script**: it read all roads at the start, passed the 16 MB a script may use and was stopped. Each road's text now carries its box, and only roads within 500 m are read.
 - **Near lamps**: the same. One text per square of 100 m, read when the camera comes near.
-- **Standstills of up to 20 s after entering**: not the scripts, although the log says `vise-luau`. Timing every native call showed `SET_ENTITY_HEALTH`, the signal by which the script tells the plugin that the player is on our map. In answer the plugin enters our collision files into the game's list, and asked Windows about the memory for every letter of every file name. Now it asks once per block of files and once per name. It writes `slow signal:` to its log if an answer still takes more than 50 ms. (Result in the game: to be measured.)
+- **Standstills of up to 20 s after entering**: not the scripts, although the log says `vise-luau`. Timing every native call showed `SET_ENTITY_HEALTH`, the signal by which the script tells the plugin that the player is on our map. In answer the plugin enters our collision files into the game's list, and asked Windows about the memory for every letter of every file name. Now it asks once per block of files and once per name. It writes `slow signal:` to its log if an answer still takes more than 50 ms. (Result in the game: the longest standstill went from 10 to 20 s down to 2.5 s with the first version and 0.9 s with the second, which also remembers the stretches of memory already found readable. About twelve goes of 0.5 to 1 s each remain at the start.)
 
 `gen_npcs.py` now gives the same roads every time. Before, ties were broken at random, so the ground heights had to be looked up again on every run.
+
+## Interiors: seen, but without a floor (24 December 2026)
+
+A car pushed into the car park at 2419 -581 fell into the void, although floor and walls were drawn. Car parks, underground stations, road tunnels, barbers and offices are *interiors* in GTA V: 76 places so far.
+
+- The exporter puts an interior's models in the world and prints its place (`interior <name> in <map> at ...`).
+- The collision file of an interior is in the interior's **own** coordinates, round 0 0 0. `v_bound.py` took it for world coordinates, so the floors of all interiors lay on one heap round 2400 150, as walls nobody can see, and the interiors themselves had none.
+
+`interiors.py` collects the places from the export logs, `v_bound.py` puts the file at each of them. Files in own coordinates that stand nowhere (versions of the online game) are left out. `redo_bounds.sh` builds only the tiles that differ from the last run, in a folder of its own; `take_bounds.sh` installs them. 57 of 268 tiles changed. `stand_in.luau` put the player into six of them (three car parks, two tunnels, a barber): the floor held in all.
+
+Still open: a gap in the service road under the plaza, from 2419 -581 north to about 2410 -520 (`hole_map.py` draws it); it is no interior. Also left out so far are 324 map pieces that GTA V's scripts switch on (`out/maps_script.txt`); most belong to missions, some to the everyday city, such as `dt1_03_gr_closed`.
+
+## Leonida's cars under the ground (24 December 2026)
+
+At the edge of the city, near 1768 -250, five to seven empty cars stand at height 2 to 4, on Leonida's own street level, while our street is at 34. In the centre there were none.
+
+| Test | Result |
+|---|---|
+| our traffic script off, all deleted, 700 m away and back | 6 again: they are the game's |
+| `SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA` off before arriving | 6, no effect |
+| all three vehicle densities 0 | 6, no effect |
+| `ai/carparks` and `gameshape_extra/vehiclegen_*` left out of the level | 6, no effect; put back |
+| `ai/vehiclepoints.meta` and `gameshapes/americas_vault/` left out | 7, no effect; put back |
+| all of `gameshapes/` left out | the game never leaves the loading screen: story scripts need the common and the story's shapes |
+| frame rate before and after deleting them | 43.1 and 43.8, 54.7 and 55.4 fps: they cost next to nothing |
+
+Do not trust `GET_ENTITY_MODEL` to tell whose car it is: for a car of our own traffic it gave a number that is not `vise.mm3_64` of any of our models. The population type (8) and "mission entity" are the same for both kinds too.
+
+So no file of the map makes them; what is left is the story's scripts (inferred, the script itself was not found). `clear_below` in `vc2vi_npcs.luau` looks at one place of a 7 x 7 grid every 5 ticks and deletes an empty script car that is not ours and stands more than 12 m below the player. Result at the same place: 7 before, 1 a few seconds after arriving, 0 on the second visit. Where our ground is less than 12 m above Leonida's (the beach) they stay.

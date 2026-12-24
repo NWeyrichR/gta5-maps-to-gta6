@@ -260,6 +260,22 @@ local function closest_car(x, y, z, r, model)
     if ok and type(v) == "string" and exists(v) then return v end
     return nil
 end
+-- GTA VI's story scripts keep putting empty cars on Leonida's streets, under our ground. One place of a 7 x 7 grid is looked at every 5 ticks; an empty car of a script's (population type 8), not ours, more than 12 m below the player goes away
+local below = 0
+local function clear_below(px, py, pz)
+    below = (below + 1) % 49
+    local ok, h = call("VEHICLE::GET_CLOSEST_VEHICLE", "v3,f32,u64,i32->h", px + (below % 7 - 3) * 56, py + (below // 7 - 3) * 56, 4.0, 40.0, "0x0", 127)
+    if not ok or type(h) ~= "string" or not exists(h) or ours(h) or player_in(h) then return end
+    local _, _, z = pos(h)
+    if not z or z > pz - 12 or z > 14 then return end
+    local ok1, kind = call("ENTITY::GET_ENTITY_POPULATION_TYPE", "h->i32", h)
+    local ok2, empty = call("VEHICLE::IS_VEHICLE_SEAT_FREE", "h,i32->b", h, -1)
+    if ok1 and kind == 8 and ok2 and empty == true then
+        made.below = (made.below or 0) + 1
+        drop(h, true)
+        below -= 1 -- there may be another one in the same place
+    end
+end
 -- people and cars made by a script can arrive hidden, and the game may take them away again
 local function own(h)
     call("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
@@ -658,6 +674,7 @@ vise.on_tick(function()
             end
         end
     end
+    if tick % 5 == 0 then clear_below(px, py, pz) end
     if tick % 20 == 0 then
         for i = #free, 1, -1 do -- let go: left alone until the player is far off
             local f = free[i]
@@ -751,8 +768,8 @@ vise.on_tick(function()
             table.insert(t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - rz, tonumber(speed) or -1, tostring(o.lane), right * o.dir - place(along, o.dir, o.lane)))
         end end
         if made.jn then log("junctions: %d times, mean %.1f m/s, fastest %.1f", made.jn, made.jv / made.jn, made.jmax) end
-        log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d upset %d hidden %d taken %d hits %d passes %d free %d depot %d again %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
-            made.noseat, made.stuck, made.orphans, #trash, made.upset or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, "")
+        log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d upset %d hidden %d taken %d hits %d passes %d free %d depot %d again %d below %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
+            made.noseat, made.stuck, made.orphans, #trash, made.upset or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, made.below or 0, "")
         for i = 1, #t, 4 do log("  %s", table.concat(t, ", ", i, math.min(i + 3, #t))) end -- VISE cuts long lines
     end
 end)

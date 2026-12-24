@@ -12,14 +12,29 @@ GONE=os.environ.get('VEG_OUT','1')!='0'   # plants that GTA VI's own replace (ma
 import make_veg,make_props
 def rule(n):   # rocks of a list are not solid in the game: GTA V's collision stays under GTA VI's rock. Fences, bins ... (make_props.py, PROPS=1) are entities with their own physics
     r=make_veg.rule(n); return bool(r and r[1] and r[0]!='rock' and not n.startswith('prop_rock')) or os.environ.get('PROPS')=='1' and make_props.gone(n)
+def interiors():   # name -> [(place, turn matrix)], from interiors.py
+    I={}
+    for l in open('D:/GTAV/out/interiors.txt'):
+        n,*f=l.split();x,y,z,i,j,k,w=map(float,f);I.setdefault(n,[]).append(((x,y,z),np.array([[1-2*(j*j+k*k),2*(i*j-k*w),2*(i*k+j*w)],[2*(i*j+k*w),1-2*(i*i+k*k),2*(j*k-i*w)],[2*(i*k-j*w),2*(j*k+i*w),1-2*(i*i+j*j)]])))
+    return I
 def split():
+    I=interiors()
     os.makedirs(R+'split',exist_ok=True);maps={l.strip().split('.')[0] for l in open('D:/GTAV/extract/props/maps.txt') if l.strip()};first={m.split('_')[0] for m in maps};out={}
     for src in ('north','props'):
         f=f'D:/GTAV/extract/bounds/{src}.bin'
         if not os.path.exists(f): print('no',src);continue
         N=[l.split()[0] for l in open(f+'.txt')];use=np.array([src=='props' and not (GONE and rule(re.sub(r'@.*','',n))) or src!='props' and (not n.startswith('ma@') and re.sub(r'^hi@','',n).split('_')[0].split('.')[0] in first) for n in N]);d=np.memmap(f,dtype=T,mode='r');kept=0
+        stem=[re.sub(r'^(hi|ma)@','',re.sub(r'\.ybn$','',n)).lower() for n in N];room=np.array([src!='props' and s in I for s in stem]);use|=np.array([r and not n.startswith('ma@') for r,n in zip(room,N)])
+        if src!='props':   # an interior's file is in its own coordinates, round 0 0 0: one that stands nowhere here (other versions, the online game's) would lie in the middle of the map as unseen walls
+            lo=np.full((len(N),3),1e9);hi=-lo
+            for i in range(0,len(d),2000000): c=np.array(d[i:i+2000000]);np.minimum.at(lo,c['file'],c['v'].min(1));np.maximum.at(hi,c['file'],c['v'].max(1))
+            own=(lo[:,:2]<0).all(1)&(hi[:,:2]>0).all(1)&(np.abs(lo[:,:2]+hi[:,:2])<150).all(1)&(lo[:,2]<1)&(hi[:,2]<25)&(lo[:,2]>-60)
+            print('interiors placed',sorted({s for s,k in zip(stem,room) if k}));print('own coordinates and placed nowhere, left out',[n for n,o,k,u in zip(N,own,room,use) if o and not k and u]);use&=~(own&~room)
         for i in range(0,len(d),2000000):
-            c=np.array(d[i:i+2000000]);c=c[use[c['file']]];v=c['v'].reshape(-1,3).astype('f8');t=np.clip((v[:,1]-area.R0)/(area.R1-area.R0),0,1);v[:,2]+=area.DZ*t*t*(3-2*t)-area.DROP;v[:,0]+=2400;v[:,1]+=150;c['v']=v.reshape(-1,3,3);kept+=len(c)
+            c=np.array(d[i:i+2000000]);c=c[use[c['file']]];k=room[c['file']];more=[c[~k]]
+            for g in np.unique(c['file'][k]):
+                for at,turn in I[stem[g]]: e=c[c['file']==g].copy();e['v']=(e['v'].astype('f8')@turn.T+at).astype('f4');more.append(e)
+            c=np.concatenate(more);v=c['v'].reshape(-1,3).astype('f8');t=np.clip((v[:,1]-area.R0)/(area.R1-area.R0),0,1);v[:,2]+=area.DZ*t*t*(3-2*t)-area.DROP;v[:,0]+=2400;v[:,1]+=150;c['v']=v.reshape(-1,3,3);kept+=len(c)
             m=c['v'].mean(1);a=np.floor((m[:,0]+800)/200).astype(int);b=np.floor((m[:,1]-9350)/200).astype(int);k=a*1000+(-b);o=np.argsort(k,kind='stable');k=k[o];c=c[o];cut=np.flatnonzero(np.diff(k))+1
             for ks,part in zip(np.split(k,cut),np.split(c,cut)):
                 if len(ks): out.setdefault((int(ks[0])//1000,-(int(ks[0])%1000)),[]).append(part)

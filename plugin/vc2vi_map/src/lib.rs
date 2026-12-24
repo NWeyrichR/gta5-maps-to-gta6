@@ -1275,6 +1275,21 @@ unsafe fn put_ground() {
     let by_name: std::collections::HashMap<&str, &_> = all.iter().map(|g| (g.name.as_str(), g)).collect();
     let (mut block, mut whole) = (0, false);
     let mut in_register = 0u128;
+    // The last stretches of memory found readable, for this one call only: Windows walks through a whole stretch to answer, and the names lie side by side.
+    let mut known: Vec<(usize, usize)> = Vec::new();
+    let mut may_read = |at: usize, len: usize| {
+        if known.iter().any(|(a, b)| at >= *a && at + len <= *b) {
+            return true;
+        }
+        let ok = readable(at, len);
+        if let Some(m) = query(at).filter(|_| ok) {
+            if known.len() >= 64 {
+                known.remove(0);
+            }
+            known.push((m.base, m.base + m.size));
+        }
+        ok
+    };
     for i in start..0x1_0000usize {
         if put + failed == AT_ONCE {
             next = i;
@@ -1290,8 +1305,9 @@ unsafe fn put_ground() {
         if kind != Some(0x2F_3843_5352) {
             continue; // "RSC8", version 47: collision
         }
-        let Some(at) = ptr(entry + 0x20) else { continue };
-        let path: String = if readable(at, 260) {
+        let at = if whole { Some(((entry + 0x20) as *const usize).read_unaligned()).filter(|p| *p > 0x1_0000 && *p < 0x7FFF_FFFF_FFFF) } else { ptr(entry + 0x20) };
+        let Some(at) = at else { continue };
+        let path: String = if may_read(at, 260) {
             (0..260).map(|i| *((at + i) as *const u8)).take_while(|c| *c != 0).map(char::from).collect::<String>().to_lowercase()
         } else {
             (0..260).map_while(|i| get::<u8>(at + i).filter(|c| *c != 0)).map(char::from).collect::<String>().to_lowercase()
