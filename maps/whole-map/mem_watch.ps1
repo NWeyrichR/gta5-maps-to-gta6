@@ -1,0 +1,2 @@
+# mem_watch.ps1 <file> [process]: every 3 s the free and the available memory and what the process uses, until <file>.stop exists
+param($f,$p='cwx'); while (-not (Test-Path "$f.stop")) { $o=Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory; $q=Get-Process $p -ErrorAction SilentlyContinue | Measure-Object PrivateMemorySize64 -Sum; "$(Get-Date -Format HH:mm:ss) available $($o.AvailableMBytes) committed $([int]($o.CommittedBytes/1MB)) $p $([int]($q.Sum/1MB))" | Add-Content $f; Start-Sleep 3 }; Remove-Item "$f.stop"

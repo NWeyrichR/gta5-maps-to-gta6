@@ -180,4 +180,4 @@ Lists that must be made again with every area, or the new part is silently missi
 
 Result of the first joined area, 24 December 2026: 174 tiles, 1,072 files, 1.5 GB, 206 ladders, 14,568 lamps, 13,244 road nodes. The game runs at 56 to 93 fps on the beach streets while driving and 64 to 92 in Little Seoul. The empty edge has moved to the motorway towards the centre.
 
-The reader of the HD textures once filled the memory. It now runs with `DOTNET_GCHighMemPercent=0x3C` and `DOTNET_GCConserveMemory=7` and stays under 1 GB in what was watched.
+The chain was stopped twice for low memory, both times shortly after the HD textures began to be read. That step is not to blame: measured alone from start to end (`mem_watch.ps1`) it used 0.9 GB at most and 8.5 GB stayed available. What filled the memory is not known yet. All steps go on from where they stopped.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # finish_area.sh: after remaster.sh of the tiles in out/redo.txt (-> out/redo): collision, far versions, lamps, roads, people and the map files for all areas of out/areas.txt together. Game closed. Old files go to out/old_*.
 cd /d/GTAV || exit 1; T=$(date +%s); AR=$(cat out/areas.txt); stop() { echo "STOPPED: $*"; exit 1; }
-tasklist | grep -qi "^vodka.exe" && stop game is open; grep -q "^check 0" out/build_west.log || stop tiles not checked
+tasklist | grep -qi "^vodka.exe" && stop game is open; grep -q "^check 0" out/build_area.log || stop tiles not checked
 # collision
 PROPS=1 python tools/v_bound.py split 2>&1 | tail -2 | cut -c1-200
 ls out/vb/split | sed 's/.npy//' | PROPS=1 xargs -P 4 -n 6 nice -n 10 python tools/v_bound.py build > out/vb.log 2>&1; n=$(grep -ciE 'error|traceback' out/vb.log); echo "COLLISION $(ls out/vb/zbn | wc -l) of $(ls out/vb/split | wc -l) errors $n $(date +%T)"; [ $n = 0 ] || stop collision

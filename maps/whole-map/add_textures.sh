@@ -16,7 +16,7 @@ for d in sorted(glob.glob(f'D:/GTAV/extract/{A}[0-9]/tex')):
 if new or not os.path.exists(f'D:/GTAV/out/tex_new_{A}.txt'): open(f'D:/GTAV/out/tex_new_{A}.txt','w',newline='\n').writelines(' '.join(l.split()[:3])+'\n' for l in new)
 t=O+'textures.new';open(t,'w').writelines(have.values());os.replace(t,O+'textures.txt');print('before',n0,'new',len(new),'all',len(have))
 P
-export DOTNET_GCHighMemPercent=0x3C DOTNET_GCConserveMemory=7 DOTNET_gcServer=0   # the reader of the HD copies once filled 16 GB
+export DOTNET_GCHighMemPercent=0x3C DOTNET_GCConserveMemory=7 DOTNET_gcServer=0
 mkdir -p extract/hitex_$A; grep -q "larger than ours" out/hitex_$A.log 2>/dev/null || nice -n 10 /d/VC2VI/tools/cwx/bin8/cwx.exe hitex "D:/SteamLibrary/steamapps/common/Grand Theft Auto V Enhanced" D:/GTAV/out/tex_new_$A.txt D:/GTAV/extract/hitex_$A > out/hitex_$A.log 2>&1
 grep "larger than ours" out/hitex_$A.log || { echo HD EXPORT DIED; tail -3 out/hitex_$A.log; exit 1; }
 python tools/cut_list.py all | tr -d '\r' | grep . > out/cut_raw.txt; python - $A <<'P' || exit 1
