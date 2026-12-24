@@ -1,6 +1,6 @@
 #!/bin/bash
 # city_drive.sh: runs city_drive.luau in the running game, one picture per "photo" line -> D:/SANDY/out/drive/<n>.png, and a sheet of all
-V="/c/Users/nic/Desktop/vodka v0.4.13"; L="$V/vise.log"; n0=$(wc -l < "$L"); cp /d/GTAV/tools/city_drive.luau "$V/scripts/zz_drive.luau"; seen=""
+V="/c/Users/nic/Desktop/vodka v0.4.13"; L="$V/vise.log"; n0=$(wc -l < "$L"); cp "${1:-/d/GTAV/tools/city_drive.luau}" "$V/scripts/zz_drive.luau"; seen=""
 for k in $(seq 1 330); do r=$(tail -n +$((n0+1)) "$L" | grep -a "drive: photo" | tail -1 | awk '{print $4}'); [ -n "$r" ] && [ "$r" != "$seen" ] && { seen=$r; pwsh -NoProfile -File /d/SANDY/tools/game.ps1 shot "D:/SANDY/out/drive/$r.png" >/dev/null; }
 tail -n +$((n0+1)) "$L" | grep -aq "drive: end" && break; tasklist | grep -qi "^vodka.exe" || { echo GAME CLOSED; break; }; sleep 1; done
 rm -f "$V/scripts/zz_drive.luau"; tail -n +$((n0+1)) "$L" | grep -a "drive:" | cut -c1-170

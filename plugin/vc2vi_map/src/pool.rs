@@ -274,9 +274,14 @@ fn own_view(base: usize, p: &Pool) -> Option<String> {
         }
         let stock = count - (p.new_count as usize).min(count);
         let list = ptr(t)?;
+        if !readable(list, 8 * count) {
+            return None;
+        }
+        // asked once for the whole list: a question to Windows per texture took minutes
+        let list = unsafe { std::slice::from_raw_parts(list as *const u64, count) };
         let (mut used, mut states, mut example) = (0, [0u32; 256], String::new());
         for k in stock..count {
-            let v = get::<u64>(list + 8 * k)?;
+            let v = list[k];
             states[(v >> 40 & 255) as usize] += 1;
             if v >> 48 != 0 {
                 used += 1;
@@ -285,7 +290,7 @@ fn own_view(base: usize, p: &Pool) -> Option<String> {
                 }
             }
         }
-        let stock_used = (0..stock).filter(|k| get::<u64>(list + 8 * k).is_some_and(|v| v >> 48 != 0)).count();
+        let stock_used = list[..stock].iter().filter(|v| **v >> 48 != 0).count();
         let states = states.iter().enumerate().filter(|x| *x.1 > 0).map(|(s, n)| format!("{s:x}x{n}")).collect::<Vec<_>>().join(" ");
         return Some(format!("pool {i}: {count} textures, ours in use {used} (states {states}; {example}), stock in use {stock_used}"));
     }

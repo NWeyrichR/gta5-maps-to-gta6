@@ -605,16 +605,19 @@ fn cut_out(p: &Piece, h: &[i32; 4]) -> Vec<Piece> {
 }
 const SEA_COLUMNS: usize = 4; // of 60: the open sea at the western edge of the world, some 20 km from the map
 /// Gives the game its table with our water in it. `mine` is the list made last time. Returns the number of cells changed.
-fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
-    let table = ptr(base + WATER_TABLE)?;
-    let (old, cells) = (ptr(table)?, table + WATER_CELLS);
-    if old == *mine || water.pieces.is_empty() || !readable(cells, 60 * 68 * 12) || !writable(table, 8) {
-        return None;
+fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Result<usize, u32> {
+    let table = ptr(base + WATER_TABLE).ok_or(10u32)?;
+    let (old, cells) = (ptr(table).ok_or(11u32)?, table + WATER_CELLS);
+    if old == *mine {
+        return Err(0);
+    }
+    if water.pieces.is_empty() || !readable(cells, 60 * 68 * 12) || !writable(table, 8) {
+        return Err(1);
     }
     let cell = |c: usize| -> (i32, i32) { unsafe { (((cells + 12 * c) as *const i16).read_unaligned() as i32, ((cells + 12 * c + 2) as *const i16).read_unaligned() as i32) } };
-    let total = (0..60 * 68).map(cell).filter(|c| c.0 > 0).map(|c| c.0 + c.1).max()? as usize;
+    let total = (0..60 * 68).map(cell).filter(|c| c.0 > 0).map(|c| c.0 + c.1).max().ok_or(12u32)? as usize;
     if !(1000..30000).contains(&total) || !readable(old, total * PIECE) {
-        return None;
+        return Err(2);
     }
     let mut all: Vec<Piece> = unsafe { std::slice::from_raw_parts(old as *const Piece, total) }.to_vec();
     let mut lists = Vec::new();
@@ -635,18 +638,19 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
     }
     // The game keeps one visibility bit per piece, for as many pieces as the stock table has: a piece with a higher number is drawn or not by
     // whatever lies behind that list, and the water blinks. So ours take over stock numbers: those of the cells we change, and if they are not
-    // enough, those of the open sea at the western edge of the world. Only numbers without an entry in the side table (-1) are used.
-    let side = ptr(table + WATER_SIDE)?;
-    let side = ptr(side + 0x10).filter(|p| readable(*p, 2 * total))?;
+    // enough, those of the open sea at the western edge of the world (there only numbers without an entry in the side table, -1). A lake of the
+    // stock game in a cell that we replace is gone, so its numbers are free too: their entries in the side table become -1, as open water has.
+    let side = ptr(table + WATER_SIDE).ok_or(13u32)?;
+    let side = ptr(side + 0x10).filter(|p| writable(*p, 2 * total)).ok_or(14u32)?;
     let plain = |n: usize| unsafe { ((side + 2 * n) as *const i16).read_unaligned() } == -1;
     let mut order: Vec<usize> = (0..lists.len()).collect();
     order.sort_by_key(|k| std::cmp::Reverse(lists[*k].1.len()));
     let numbers = |edge: &[usize]| -> Option<Vec<usize>> {
         let mut free = vec![false; total];
-        for c in lists.iter().map(|l| l.0).chain(edge.iter().copied()) {
+        for (c, replaced) in lists.iter().map(|l| (l.0, true)).chain(edge.iter().map(|c| (*c, false))) {
             let (count, first) = cell(c);
             if count > 0 && first >= 0 {
-                (first as usize..(first + count) as usize).filter(|n| *n < total && plain(*n)).for_each(|n| free[n] = true);
+                (first as usize..(first + count) as usize).filter(|n| *n < total && (replaced || plain(*n))).for_each(|n| free[n] = true);
             }
         }
         let mut runs: Vec<(usize, usize)> = Vec::new(); // first, count
@@ -670,8 +674,9 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
     let edge: Vec<usize> = (0..SEA_COLUMNS * 68).filter(|c| cell(*c).0 > 0 && !lists.iter().any(|l| l.0 == *c)).collect();
     let (given, places) = match numbers(&[]) {
         Some(at) => (Vec::new(), at),
-        None => (edge.clone(), numbers(&edge)?),
+        None => (edge.clone(), numbers(&edge).ok_or(15u32)?),
     };
+    let mut numbered = Vec::new();
     let mut changed = Vec::new(); // cell, lowest and highest water in it, count, first
     for ((c, left), at) in lists.iter().zip(&places) {
         let at = *at;
@@ -679,9 +684,10 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
         let (lo, hi) = if left.is_empty() { (9999.0, 0.0) } else { left.iter().map(z).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z))) };
         changed.push((*c, lo, hi, left.len() as i16, at as i16));
         all[at..at + left.len()].copy_from_slice(left);
+        numbered.push((at, left.len()));
     }
     if (0..60 * 68).any(|c| !writable(cells - 8 + 12 * c, 12)) {
-        return None;
+        return Err(3);
     }
     all.extend([[0; PIECE]; 16]);
     let new = Box::leak(all.into_boxed_slice()).as_ptr() as usize;
@@ -697,11 +703,14 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
     std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
     unsafe { (table as *mut usize).write_volatile(new) };
     std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    for n in numbered.iter().flat_map(|r| r.0..r.0 + r.1) {
+        unsafe { ((side + 2 * n) as *mut i16).write_volatile(-1) };
+    }
     for (c, lo, hi, count, first) in &changed {
         put(*c, *lo, *hi, *count, *first);
     }
     *mine = new;
-    Some(changed.len())
+    Ok(changed.len())
 }
 
 // ---- Leonida out of sight ----
@@ -1319,6 +1328,22 @@ unsafe extern "system" fn counts(car: usize, b: usize, c: usize, d: usize, e: us
     let go: Counts = std::mem::transmute(COUNTS_ON.load(Relaxed));
     go(car, b, c, d, e, f, g, h, i, j)
 }
+// The same fault one level higher: 0x4AAD3A0 (vehicle, model, flags) looks up what belongs to the vehicle's id with 0x4EB3780 and reads +8 of it, also when there is nothing (0x4AAD563).
+const SUITS: (usize, &[u8]) = (0x4AA_D3A0, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54]);
+const RECORD_OF: (usize, &[u8]) = (0x4EB_3780, &[0xB8, 0x11, 0x05, 0x00, 0x00]); // (id) -> record or 0
+static SUITS_ON: AtomicUsize = AtomicUsize::new(0);
+static RECORD_AT: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn suits(car: usize, model: usize, flags: usize) -> usize {
+    let record_of: extern "system" fn(u32) -> usize = std::mem::transmute(RECORD_AT.load(Relaxed));
+    if car == 0 || record_of(*((car + 0x9C) as *const u32)) == 0 {
+        if EMPTY_CARS.fetch_add(1, Relaxed) == 0 {
+            log(&here(), "a search met a vehicle without a record and passed it by");
+        }
+        return 0;
+    }
+    let go: extern "system" fn(usize, usize, usize) -> usize = std::mem::transmute(SUITS_ON.load(Relaxed));
+    go(car, model, flags)
+}
 
 fn keep_time(base: usize) {
     loop {
@@ -1381,6 +1406,7 @@ fn run() {
     let mut names = load_names(&dir);
     let water = load_water(&dir);
     let mut water_list = 0;
+    let mut water_not = 0;
     let mut labels = 0;
     let (mut scenery, mut culls) = (None, 0);
     let mut kept = Vec::new();
@@ -1424,6 +1450,12 @@ fn run() {
     match unsafe { lead(base, WEAR.0, WEAR.1, wear as *const () as usize, &WEAR_ON) } {
         Ok(()) => log(&dir, "the border of the map does not break vehicles"),
         Err(e) => log(&dir, &format!("the border still breaks vehicles: {e}")),
+    }
+    RECORD_AT.store(base + RECORD_OF.0, Relaxed);
+    if (0..RECORD_OF.1.len()).all(|k| get::<u8>(base + RECORD_OF.0 + k) == Some(RECORD_OF.1[k])) {
+        if let Err(e) = unsafe { lead(base, SUITS.0, SUITS.1, suits as *const () as usize, &SUITS_ON) } {
+            log(&dir, &format!("searches for cars, first check, as it was: {e}"));
+        }
     }
     OBJECT_AT.store(base + OBJECT_OF.0, Relaxed);
     if (0..OBJECT_OF.1.len()).all(|k| get::<u8>(base + OBJECT_OF.0 + k) == Some(OBJECT_OF.1[k])) {
@@ -1501,8 +1533,14 @@ fn run() {
             }
             // only with our map: without it the sea stays whole
             if scenery.as_ref().is_some_and(|s| loose(base, s[0]) == Some(true)) {
-                if let Some(n) = apply_water(base, &water, &mut water_list) {
-                    log(&dir, &format!("our water is in the game's table: {} piece(s), {n} cell(s) changed", water.pieces.len()));
+                match apply_water(base, &water, &mut water_list) {
+                    Ok(n) => log(&dir, &format!("our water is in the game's table: {} piece(s), {n} cell(s) changed", water.pieces.len())),
+                    Err(0) => {} // still there
+                    Err(why) if why != water_not => {
+                        water_not = why;
+                        log(&dir, &format!("our water could not go in: reason {why} of apply_water, {} piece(s)", water.pieces.len()));
+                    }
+                    _ => {}
                 }
             }
             let n = apply_light_boxes(base);

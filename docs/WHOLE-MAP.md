@@ -43,6 +43,10 @@ The second run at 07:46 showed the sea, the marina, the pier in the water, no ca
 
 The game has one visibility bit per piece for the stock pieces only, so new pieces must use stock numbers. The open sea at the edge gives 272 of them, too few for 978. Now the numbers of the cells that are replaced are used again, if their entry in the side table is -1. Of 7,216 stock pieces, 5,789 have -1.
 
+**Correction, with the canals (1,560 pieces) none of our water went in.** One square of 512 m holds 279 pieces of canal and needs that many numbers in a row; with only the -1 numbers there is no such run, `apply_water` gave up, and nothing was logged. What showed it: a street at 1439 -1085 lay under a lake of Leonida (z 6.125), and the player swam in it. The note further down that swimming in the canal was confirmed therefore does not prove our canal pieces.
+
+Now all numbers of a replaced square are free, those of its lakes too (runs of 320 and 281), and their entries in the side table are set to -1. When the water cannot go in, the log gives the reason as a number.
+
 ### The save notice stops the game
 
 In the first tour the game showed "could not autosave" and waited. Nothing of ours writes saves, and the cause is not known. Enter closes it; the R shown on screen did not work with sent keys.
@@ -62,9 +66,9 @@ GTA V's `water.xml` has nothing for the Venice canals. Their water is a model wi
 
 GTA V also has a sheet of collision at the height of rivers and canals (composite flag bit 27, `0x8000000`). `v_bound.py` had made solid ground of it: one would have walked on the canals. It is left out now, 228 triangles in 17 tiles. **The north has the same fault** in 17 tiles with 4,312 triangles; not rebuilt yet.
 
-### Grey houses for a few seconds
+### Grey houses
 
-After a jump of several hundred metres the houses and hedges are grey for some seconds, then the textures are there. Seen at the canals: grey after about 5 s, right after about 15 s. Nothing is missing in the files.
+After a jump of several hundred metres the houses and hedges are grey for some seconds, then the textures are there. Seen at the canals: grey after about 5 s, right after about 15 s. Nothing is missing in the files. **Correction:** it is not always a matter of seconds. In other places roads and kerbs stayed without a picture for more than a minute, see "Open: roads lose their texture".
 
 ### Traffic
 
@@ -97,3 +101,24 @@ At 1300 -1146 asphalt and kerb had no picture at all for more than a minute, wit
 - In the game's list of a pool (`image+0x929CF20`), the 8 bytes per texture are pages u32, pool u8, state u8 and **a place number** u16, given in the order of first use. An earlier note here called it the number of users. About 4,080 places were taken.
 - `0x4F66AC0` finds that record by key.
 - With `vc2vi_debug.txt` the plugin now writes every read of our textures to `vc2vi_reads.log`; `tex_reads.py` shows it by texture.
+
+### Test rides
+
+`city_ride.luau` moves the player along V's streets at 12 m/s (path from `ride_path.py`) and takes a picture every 12 s; it needs no car and nobody can stop it. The path must keep to squares that are ported: outside them there is sea, or black ground with parked cars on it.
+
+`WATER::GET_WATER_HEIGHT` with a guessed signature closed the game (it writes to an address given to it). Signatures of natives must be looked up, not guessed.
+
+### Ladders
+
+`cwx ladders` is back in the exporter (`cwx_Program.cs`; it was missing from every build that was kept). On the beach 321 entries in GTA V's maps are 106 ladders on 22 tiles; `make_ladders.py` puts them into the tiles' types as in the north. In the map since the build of 09:13, not climbed yet.
+
+### The search for a car, second fault
+
+`GET_CLOSEST_VEHICLE` failed once more, one level higher: `0x4AAD3A0` looks up a record by the vehicle's id (`0x4EB3780`) and reads +8 of it even when there is none (`0x4AAD563`). `suits` in the plugin gives "does not suit" for such a vehicle.
+
+### How the game counts the users of a texture
+
+- `image+0x9C3E108` points to the slots, 16 bytes each: resource, u16 users, u16, state bytes. The slot number is the top u16 of the texture's 8 bytes in the pool list.
+- `0xE9BE0(record, n)` adds n to the users (and makes the resource for the first one), `0x108700(record, n)` takes n away and gives the texture up at 0. `0x4E3C8A0(slot)` gives the number that shaders use.
+- Materials of models count 0x20 each, so one texture can have at most 2,047 of them in 16 bits. The user at `0x37790` counts 0x400, at most 63.
+- `tex_slots.py` shows the slots of the running game, `tex_life.py` the reads of one texture over time, `calls_with.py` the callers of a function with the values they pass.
