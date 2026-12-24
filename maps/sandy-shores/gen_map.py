@@ -56,14 +56,6 @@ if os.path.exists(R + 'water.txt'):
     for i, l in enumerate(q for q in open(R + 'water.txt') if q.strip()):
         kind, x, y, z = l.split(); k, j, lod = WATER[kind]
         near.append(ent(f'water_{i}', (float(x), float(y), float(z)), lod, level(5) + ((0x20, 'Q', k), (0x44, 'I', j), (0x48, 'I', 0x180014))))
-# Flags: GTA VI's own waving cloth where GTA V had its stiff ones (out/flags.txt, tools/flag_places.py). Origin: the middle of the pole side, the cloth hangs along -y.
-FLAGS = {'us': 'prop_am_flag_nation_us_01a', 'sheriff': 'prop_am_flag_leonida_state_seal_01a', 'lsfd': 'prop_am_flag_vice_dale_county_01a'}   # the pictures of the last two are replaced (mods/textures)
-if os.path.exists(R + 'flags.txt'):
-    for i, l in enumerate(q for q in open(R + 'flags.txt') if q.strip()):
-        kind, x, y, z, head = l.split()[:5]; n = FLAGS[kind]; h = math.radians(float(head) + 90) / 2; jo = 0
-        for c in n.encode(): jo = (jo + c) & 0xffffffff; jo = (jo + (jo << 10)) & 0xffffffff; jo ^= jo >> 6
-        jo = (jo + (jo << 3)) & 0xffffffff; jo ^= jo >> 11; jo = (jo + (jo << 15)) & 0xffffffff
-        near.append(ent(f'flag_{i}', (float(x), float(y), float(z) - .78), 160.0, level(5) + ((0x10, 'f', 0.0), (0x14, 'f', 0.0), (0x18, 'f', -math.sin(h)), (0x1C, 'f', math.cos(h)), (0x20, 'Q', mm3_64(n)), (0x44, 'I', jo))))
 key = {int(l.split(' ', 1)[0], 16): l.rstrip('\n').split(' ', 1)[1] for l in open(R + 'map_names.txt') if l.strip()}; os.makedirs(R + 'maps', exist_ok=True)
 for k, E in (('near', near), ('far', far), ('coarse', coarse)):
     off, h = SLOTS[k]; nm = key[h]; assert mm3_64(nm) == h, nm; assert len({e['name'] for e in E}) == len(E)

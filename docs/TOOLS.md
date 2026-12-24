@@ -104,7 +104,6 @@ In `maps/sandy-shores`, faster ways to read the code of the running game:
 | `find_frags.py`, `frag_show.py`, `frag.py`, `make_props.sh` | list GTA VI's fragments, show one, turn GTA V props into fragments, write their types ([PROPS.md](PROPS.md)) |
 | `make_scenarios.py`, `make_animals.py` | GTA V's scenario points, and the animal places out of them ([LIFE.md](LIFE.md)) |
 | `make_roads.py`, `road_rules.py` | GTA V's roads in GTA VI's format ([ROADS.md](ROADS.md)) |
-| `flag_places.py` | where GTA V's cloth flags hang: `gen_map.py` puts GTA VI's waving flags there with GTA V's picture. The sheriff's flag was seen waving; the US flag at 4271 3841 was not visible yet |
 | `cables.py`, `sample_shader.py`, `who_names.py` | GTA V's wires as GTA VI's own ([WIRES.md](WIRES.md)); finding stock files by shader or name |
 | `wire_types.py`, `wire_overlay.py`, `wire_overlay.ps1` | stock wire records against ours; where every wire should be, drawn over a screenshot |
 | `water_slots.py`, `water_heights.py` | check the water table of the running game ([WATER.md](WATER.md)) |
