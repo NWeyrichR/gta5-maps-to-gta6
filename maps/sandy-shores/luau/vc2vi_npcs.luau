@@ -260,6 +260,14 @@ local function closest_car(x, y, z, r, model)
     if ok and type(v) == "string" and exists(v) then return v end
     return nil
 end
+-- GTA VI fills Leonida's streets with parked cars, hundreds of them, under our ground. These switches keep them away; what our script makes is not touched. The first four count for one frame
+local function no_leonida_cars()
+    call("VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+    call("VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+    call("VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+    call("VEHICLE::SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME", "f32->", 0.0)
+    if tick % 300 == 1 then call("VEHICLE::SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA", "v3,v3,b,b->", -800.0, -3000.0, -200.0, 5500.0, 7800.0, 300.0, false, true) end
+end
 -- GTA VI's story scripts keep putting empty cars on Leonida's streets, under our ground. One place of a 7 x 7 grid is looked at every 5 ticks; an empty car of a script's (population type 8), not ours, more than 12 m below the player goes away
 local below = 0
 local function clear_below(px, py, pz)
@@ -645,6 +653,7 @@ vise.on_tick(function()
     if tick < 1800 then return end
     local _, m = call("PLAYER::PLAYER_PED_ID", "->h")
     me = m
+    no_leonida_cars()
     local px, py, pz = pos(me)
     local ok1, v1 = call("PED::GET_VEHICLE_PED_IS_USING", "h,b->h", me, false)
     local ok2, v2 = call("PED::GET_VEHICLE_PED_IS_ENTERING", "h->h", me)

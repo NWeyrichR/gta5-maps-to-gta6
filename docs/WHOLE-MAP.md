@@ -209,22 +209,20 @@ GTA V keeps several copies of a file and the newest counts. Update `patchday2ng`
 
 ### Map pieces that scripts switch on
 
-`pick_maps.py` leaves out 324 maps that GTA V's scripts switch on and off, because most show a mission. Some are the everyday city: the lid of the plaza (`dt1_03_gr_closed`), closed fronts, old billboards. `NORMAL` in `area_lists.py` names the ones we take; the choice is from knowledge of the single player story before its first mission, not read from the scripts.
+`pick_maps.py` leaves out 324 maps that GTA V's scripts switch on and off, because most show a mission. Some are the everyday city: the lid of the plaza (`dt1_03_gr_closed`), closed fronts, old billboards. `NORMAL` in `area_lists.py` names the ones we take; the choice is from knowledge of the single player story before its first mission, not read from the scripts. 36 maps were taken. In the game the player stops at the wall of the bank and stands on the plaza and on the lid (`bank_test.luau`); the ferris wheel is on the pier.
 
 ## Leonida's cars under the ground (24 December 2026)
 
-At the edge of the city, near 1768 -250, five to seven empty cars stand at height 2 to 4, on Leonida's own street level, while our street is at 34. In the centre there were none.
+GTA VI goes on parking cars along Leonida's streets, at height 2 to 4, while our streets are at 30. A camera under our ground (`close_look.sh` with `PLACES`) shows hundreds of them in Rockford Hills.
 
-| Test | Result |
-|---|---|
-| our traffic script off, all deleted, 700 m away and back | 6 again: they are the game's |
-| `SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA` off before arriving | 6, no effect |
-| all three vehicle densities 0 | 6, no effect |
-| `ai/carparks` and `gameshape_extra/vehiclegen_*` left out of the level | 6, no effect; put back |
-| `ai/vehiclepoints.meta` and `gameshapes/americas_vault/` left out | 7, no effect; put back |
-| all of `gameshapes/` left out | the game never leaves the loading screen: story scripts need the common and the story's shapes |
-| frame rate before and after deleting them | 43.1 and 43.8, 54.7 and 55.4 fps: they cost next to nothing |
+**What works**, every frame:
 
-Do not trust `GET_ENTITY_MODEL` to tell whose car it is: for a car of our own traffic it gave a number that is not `vise.mm3_64` of any of our models. The population type (8) and "mission entity" are the same for both kinds too.
+- `SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME`, `SET_VEHICLE_DENSITY_...`, `SET_RANDOM_VEHICLE_DENSITY_...` and `SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME`, all `"f32->"` with 0;
 
-So no file of the map makes them; what is left is the story's scripts (inferred, the script itself was not found). `clear_below` in `vc2vi_npcs.luau` looks at one place of a 7 x 7 grid every 5 ticks and deletes an empty script car that is not ours and stands more than 12 m below the player. Result at the same place: 7 before, 1 a few seconds after arriving, 0 on the second visit. Where our ground is less than 12 m above Leonida's (the beach) they stay.
+and now and then `SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA "v3,v3,b,b->"` with false over the whole map. All five were used together; which of them is needed was not tried. The names come from the list in [rykers-mod](https://github.com/rykerrrrr/rykers-mod) (GPL-3.0; names only, no code taken). `no_leonida_cars` in `vc2vi_npcs.luau` does it. The cars our own script makes are not touched.
+
+They only come or go with a new visit to the place. Frame rate at 1790 -95, going away and coming back before each count (`parked_fps.luau`): 51.9 and 51.0 with them, 53.0 and 53.7 without.
+
+A few more, five to seven near 1768 -250, are real vehicles of the story's scripts (inferred: population type 8, and they came back after deleting with our script off). The switches do not reach those; `clear_below` deletes an empty script car that is not ours and more than 12 m below the player.
+
+**The mistake on the way:** the first tests counted with `GET_CLOSEST_VEHICLE`. It sees only the few script cars, not the parked ones, so every switch and every file left out (`ai/carparks`, `gameshape_extra/vehiclegen_*`, `ai/vehiclepoints.meta`, `gameshapes/americas_vault/`) seemed to do nothing. What those files do to the parked cars was not looked at again. Look at a picture before trusting a count. One result stands: without the whole of `gameshapes/` the game never leaves the loading screen.
