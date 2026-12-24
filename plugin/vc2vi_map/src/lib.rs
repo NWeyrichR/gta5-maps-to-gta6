@@ -519,8 +519,8 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
 // The water of the world is one table, as in GTA V (CWaterQuad): rectangles and right triangles of one height in a grid of
 // 512 m cells. The game draws it, people swim in it and boats float on it, at any height. vc2vi_waterquads.txt
 // (tools/make_water.py): "hole x0 y0 x1 y1" takes the stock sea away, "quad ..." adds a piece.
-const WATER_TABLE: usize = 0x92D_B3B0; // pointer to: +0 the pieces, +0x140 the cells: 60 columns x 68 rows of 12 bytes {i16 count, i16 first, ...}
-const WATER_CELLS: usize = 0x140;
+const WATER_TABLE: usize = 0x92D_B3B0; // pointer to: +0 the pieces, +0x138 the cells: 60 columns x 68 rows of 12 bytes {f32 lowest, f32 highest height, i16 count, i16 first}
+const WATER_CELLS: usize = 0x140; // count and first of cell 0; its heights are 8 bytes before
 const PIECE: usize = 0x2C; // i16 x0 y0 x1 y1, +8 four opacities, +0x10 slope and offset of a triangle, +0x18 height, +0x1C type, +0x20 02020202, +0x29 flags
 type Piece = [u8; PIECE];
 struct Water {
@@ -578,6 +578,7 @@ fn cut_out(p: &Piece, h: &[i32; 4]) -> Vec<Piece> {
         .map(|r| with_area(p, *r))
         .collect()
 }
+const SEA_COLUMNS: usize = 4; // of 60: the open sea at the western edge of the world, some 20 km from the map
 /// Gives the game its table with our water in it. `mine` is the list made last time. Returns the number of cells changed.
 fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
     let table = ptr(base + WATER_TABLE)?;
@@ -591,7 +592,7 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
         return None;
     }
     let mut all: Vec<Piece> = unsafe { std::slice::from_raw_parts(old as *const Piece, total) }.to_vec();
-    let mut changed = Vec::new();
+    let mut lists = Vec::new();
     for c in 0..60 * 68 {
         let (x, y) = ((c / 68) as i32 * 512 - 19456, (c % 68) as i32 * 512 - 17408);
         let ours: Vec<Piece> = water.pieces.iter().filter(|p| { let a = area_of(p); a[0] >= x && a[2] <= x + 512 && a[1] >= y && a[3] <= y + 512 }).copied().collect();
@@ -605,21 +606,57 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
             left = left.iter().flat_map(|p| cut_out(p, h)).collect();
         }
         left.extend(ours);
-        changed.push((c, left.len() as i16, all.len() as i16));
-        all.extend(left);
+        lists.push((c, left));
     }
-    if all.len() > 32000 || changed.iter().any(|(c, ..)| !writable(cells + 12 * c, 4)) {
+    // The game keeps one visibility bit per piece, for as many pieces as the stock table has: a piece with a higher number is drawn or not by
+    // whatever lies behind that list, and the water blinks. So ours take over the numbers of the open sea at the western edge of the world.
+    let need: usize = lists.iter().map(|l| l.1.len()).sum();
+    let (mut given, mut room) = (Vec::new(), 0usize);
+    for c in 0..SEA_COLUMNS * 68 {
+        if room >= need {
+            break;
+        }
+        let (count, first) = cell(c);
+        if count <= 0 {
+            continue;
+        }
+        if first as usize != room || lists.iter().any(|l| l.0 == c) {
+            return None; // not the table we know
+        }
+        given.push(c);
+        room += count as usize;
+    }
+    if room < need {
+        return None;
+    }
+    let mut changed = Vec::new(); // cell, lowest and highest water in it, count, first
+    let mut at = 0;
+    for (c, left) in &lists {
+        let z = |p: &Piece| f32::from_le_bytes([p[0x18], p[0x19], p[0x1A], p[0x1B]]);
+        let (lo, hi) = if left.is_empty() { (9999.0, 0.0) } else { left.iter().map(z).fold((f32::MAX, f32::MIN), |a, z| (a.0.min(z), a.1.max(z))) };
+        changed.push((*c, lo, hi, left.len() as i16, at as i16));
+        all[at..at + left.len()].copy_from_slice(left);
+        at += left.len();
+    }
+    if (0..60 * 68).any(|c| !writable(cells - 8 + 12 * c, 12)) {
         return None;
     }
     all.extend([[0; PIECE]; 16]);
     let new = Box::leak(all.into_boxed_slice()).as_ptr() as usize;
-    unsafe {
-        // the list first: the old cells are right for both lists
-        (table as *mut usize).write_volatile(new);
-        std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
-        for (c, count, first) in &changed {
-            ((cells + 12 * c) as *mut u32).write_volatile(*count as u16 as u32 | (*first as u16 as u32) << 16);
-        }
+    let put = |c: usize, lo: f32, hi: f32, count: i16, first: i16| unsafe {
+        let at = cells - 8 + 12 * c;
+        (at as *mut f32).write_volatile(lo);
+        ((at + 4) as *mut f32).write_volatile(hi);
+        ((at + 8) as *mut u32).write_volatile(count as u16 as u32 | (first as u16 as u32) << 16);
+    };
+    for c in &given {
+        put(*c, 9999.0, 0.0, 0, 0);
+    }
+    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    unsafe { (table as *mut usize).write_volatile(new) };
+    std::sync::atomic::fence(std::sync::atomic::Ordering::SeqCst);
+    for (c, lo, hi, count, first) in &changed {
+        put(*c, *lo, *hi, *count, *first);
     }
     *mine = new;
     Some(changed.len())

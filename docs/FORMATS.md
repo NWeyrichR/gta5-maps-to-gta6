@@ -249,3 +249,7 @@ The general layout came from AmericasM's code; the embedding, the filter, the `0
 ## 8. Pause map
 
 See [PAUSE-MAP.md](PAUSE-MAP.md).
+
+## Fields of a type (archetype `0x82D6FC83`) that a template leaves behind
+
++0xA0 = +0xA8: a 64-bit number, never zero in the stock files read. +0xB0: bits; 1, 3, 6 and 7 occur. Types made from a stock template keep the template's values. For wires that made most of them invisible ([WIRES.md](WIRES.md#the-type-and-the-placement)). Every geometry of a drawable also has a number of its own at +0x30, lowest byte 0.

@@ -812,7 +812,7 @@ def embed_shared(s, g, uses):
                 if p2 == ph and slot >> 28 == 5:
                     r = P((slot & 0xFFFFFFF) + 0x30)
                     struct.pack_into("<Q", s, r + 8, h64)
-                    struct.pack_into("<I", s, r + 0x18, key)
+                    struct.pack_into("<I", s, (P(r) & ~3) + 4, key)  # the record {6, 0, key} may lie before or behind the reference; its pointer leads to it (+4)
         g.extend(bytes((-len(g)) % 4096))
         data_off = len(g)
         g.extend(tiled)

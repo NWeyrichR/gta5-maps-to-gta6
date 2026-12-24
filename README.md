@@ -60,6 +60,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [Static collision](docs/STATIC-COLLISION.md): GTA V's own ground, surfaces and marks in the game's own list
 - [Ladders](docs/LADDERS.md): climbing with GTA VI's animation
 - [Water](docs/WATER.md): lakes and rivers of the game's own water at any height, without the sea
+- [Wires](docs/WIRES.md): power lines as GTA VI's own wires
 - [Name plate](docs/NAME-PLATE.md): the name of the place above the minimap
 - [Police stations](docs/POLICE.md): patrol cars, officers and the scenes they play
 - [Police that come](docs/LAW.md): jurisdictions, and how a county was moved to the ported map

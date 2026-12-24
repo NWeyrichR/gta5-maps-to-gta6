@@ -26,7 +26,7 @@ def parts(folder, kind):   # tile -> its files (a big tile has several: _b, _c .
 level = lambda lv, kids=0, dist=0.0, parent=-1: ((0x48, 'I', 0x180094 if parent >= 0 or kids else 0x180090), (0x5C, 'h', parent), (0x5E, 'h', -1), (0x64, 'f', dist), (0x68, 'I', kids), (0x7E, 'B', lv), (0x7F, 'B', 0 if parent >= 0 else 255))
 BASE = area.bases(); high = lambda t: (*at(*t)[:2], Z + BASE.get(t, 0.0))   # full tiles and small things: at the height of the land
 ent = lambda n, p, lod, put: dict(name=n, p=p, lod=lod, put=put)
-ss, sd = parts('ny/tiles', 'ss'), parts('ny/detail', 'sd'); sar = collections.defaultdict(lambda: collections.defaultdict(list)); size = {}
+ss, sd = parts('ny/tiles', 'ss'), parts('ny/detail', 'sd'); wires = {t: [n for n in v if n.endswith('_w')] for t, v in ss.items()}; ss = collections.defaultdict(list, {t: q for t, v in ss.items() if (q := [n for n in v if not n.endswith('_w')])}); sar = collections.defaultdict(lambda: collections.defaultdict(list)); size = {}
 for l in open(R + 'far/list.txt'):
     n, a, b, s, _ = l.split(); k = n.split('_')[1]; size[k] = int(s)
     for f in sorted(glob.glob(f'{R}far/zdr/{n}.zdr') + glob.glob(f'{R}far/zdr/{n}_[b-z].zdr')): sar[k][int(a), int(b)].append(os.path.basename(f)[:-4])
@@ -48,6 +48,8 @@ for t, names in sorted(ss.items()):
         else: near.append(ent(n, high(t), COARSE, level(5))); lone += 1   # no simple version: always there
 for t, names in sorted(sd.items()): near += [ent(n, high(t), DETAIL, level(5)) for n in names]
 for t, names in sorted(sar['saro'].items()): near += [ent(n, at(*t, 800), COARSE, level(5)) for n in names]
+# Wires: on their own, with the flag and the distance of GTA VI's own wires
+for t, names in sorted(wires.items()): near += [ent(n, high(t), 400.0, level(5) + ((0x48, 'I', 0x180014),)) for n in names]
 # Water above the sea: GTA VI's own river pieces, 64 x 64 m, named by key only. out/water.txt: "surface|volume x y z" (the middle of a piece, the height of the water).
 WATER = {'surface': (0xcd4709973b506cd2, 0xdb05214e, 289.0), 'volume': (0x3379f05dca9a6e90, 0x5068318c, 121.0)}   # key, joaat, distance as in lo_cnl_01_water
 if os.path.exists(R + 'water.txt'):

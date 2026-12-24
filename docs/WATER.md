@@ -9,7 +9,8 @@ All water of the world, the sea included, is one table in memory. A piece is GTA
 Pointer at `image + 0x92DB3B0`, to a structure `m`:
 
 - `[m]`: the list of pieces, 0x2C bytes each. Stock has 7216, and room for about 16 more.
-- `m + 0x140`: the grid. 60 columns (x) by 68 rows (y) of 512 m cells, 12 bytes each: `i16 count, i16 first`, then four more i16 (probably waves and calm areas; not studied).
+- `m + 0x138`: the grid. 60 columns (x) by 68 rows (y) of 512 m cells, 12 bytes each: `f32 lowest height, f32 highest height, i16 count, i16 first`. A cell without water holds 9999 and 0. The game tests the box between these two heights when it looks for cells in view. Checked on 4057 stock cells: they hold exactly the lowest and highest height of their pieces.
+- `m + 0xC158`: pointer to a side table: `+0x10` one i16 per piece (-1 = open sea), `+0x18` their number, 0x1C40 (7232).
 - `column = (x + 19456) // 512`, `row = (y + 17408) // 512`, `cell = column * 68 + row`.
 
 | Offset | Type | Meaning |
@@ -39,6 +40,14 @@ The stock sea lies at 0.3; stock lakes from 2.1 to 40.
 1. `make_water.py` reads GTA V's `water.xml`, moves the quads to their place in GTA VI and cuts them at the cell borders. A triangle becomes a smaller triangle on each side and a rectangle. It checks itself: 77 quads became 135 pieces, 1850920 m2 before and 1850883 after (rounding to metres).
 2. The result is `plugins/vc2vi_waterquads.txt`: `hole x0 y0 x1 y1` takes the stock sea away there, `quad ...` adds a piece.
 3. The plugin (`apply_water` in `lib.rs`) copies the stock list into a longer one of its own, adds our pieces, swaps the pointer, and only then changes the cells: the old cells are right for both lists, so there is no moment with a wrong table. 40 cells changed. It is done again if the game makes a new table.
+
+### The lake that blinked
+
+Whole 512 m cells of the lake were missing in 2 or 3 of 6 pictures taken with a still camera. **The game keeps one visibility bit per piece, and only for 7232 pieces.** Our 172 pieces stood at the end of a longer list, with numbers above that. For them the game read whatever lies behind its own list, so the water came and went.
+
+The cure is to stay inside the stock numbers. The first 172 cells of the grid are open sea at the western edge of the world, 20 km from the map: one piece each, numbers 0 to 171, side value -1. The plugin empties those cells and gives their numbers to our pieces. It also writes the lowest and highest height of every cell it changes. If the table does not look like this, it changes nothing. After a fresh start: 0 pieces past the end, 0 wrong heights in 4080 cells, and 6 of 6 pictures with the whole lake.
+
+`water_slots.py` and `water_heights.py` check both in the running game.
 
 There is now no sea under the Alamo Sea or under the land round it. Rivers are the same thing: rows of small pieces.
 
