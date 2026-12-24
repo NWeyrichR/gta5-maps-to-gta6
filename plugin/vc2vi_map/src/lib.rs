@@ -1296,6 +1296,30 @@ unsafe extern "system" fn wear(a: usize, scale: f32, event: usize, part: usize, 
     go(a, if border { 0.0 } else { scale }, event, part, out)
 }
 
+// ---- LOOKING FOR A CAR ----
+// 0x4BEBA70 decides for VEHICLE::GET_CLOSEST_VEHICLE whether a vehicle counts. It looks its object up by the id at +0x9C and reads on without asking whether there is one.
+// A vehicle that is just being made or taken away has none: the native fails half way, and the game then ends itself (0x29E0880). Such a vehicle does not count now.
+const COUNTS: (usize, &[u8]) = (0x4BE_BA70, &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28]);
+const OBJECT_OF: (usize, &[u8]) = (0x4DA_10F0, &[0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00]); // (id) -> object or 0
+static COUNTS_ON: AtomicUsize = AtomicUsize::new(0);
+static OBJECT_AT: AtomicUsize = AtomicUsize::new(0);
+static EMPTY_CARS: AtomicUsize = AtomicUsize::new(0);
+type Counts = extern "system" fn(usize, usize, usize, usize, usize, usize, usize, usize, usize, usize) -> usize;
+#[allow(clippy::too_many_arguments)]
+unsafe extern "system" fn counts(car: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize, h: usize, i: usize, j: usize) -> usize {
+    if car != 0 && *((car + 0x30) as *const u8) == 3 {
+        let object_of: extern "system" fn(u32) -> usize = std::mem::transmute(OBJECT_AT.load(Relaxed));
+        if object_of(*((car + 0x9C) as *const u32)) == 0 {
+            if EMPTY_CARS.fetch_add(1, Relaxed) == 0 {
+                log(&here(), "a search met a vehicle without an object and passed it by");
+            }
+            return 0;
+        }
+    }
+    let go: Counts = std::mem::transmute(COUNTS_ON.load(Relaxed));
+    go(car, b, c, d, e, f, g, h, i, j)
+}
+
 fn keep_time(base: usize) {
     loop {
         let at = DEAD_AT.load(Relaxed);
@@ -1400,6 +1424,15 @@ fn run() {
     match unsafe { lead(base, WEAR.0, WEAR.1, wear as *const () as usize, &WEAR_ON) } {
         Ok(()) => log(&dir, "the border of the map does not break vehicles"),
         Err(e) => log(&dir, &format!("the border still breaks vehicles: {e}")),
+    }
+    OBJECT_AT.store(base + OBJECT_OF.0, Relaxed);
+    if (0..OBJECT_OF.1.len()).all(|k| get::<u8>(base + OBJECT_OF.0 + k) == Some(OBJECT_OF.1[k])) {
+        match unsafe { lead(base, COUNTS.0, COUNTS.1, counts as *const () as usize, &COUNTS_ON) } {
+            Ok(()) => log(&dir, "searches for cars pass by those without an object"),
+            Err(e) => log(&dir, &format!("searches for cars are as they were: {e}")),
+        }
+    } else {
+        log(&dir, "searches for cars are as they were: the function looks different");
     }
     match unsafe { lead(base, SET_HEALTH.0, SET_HEALTH.1, set_health as *const () as usize, &WAY_ON) } {
         Ok(()) => {

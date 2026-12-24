@@ -73,3 +73,27 @@ The roads alone bring no cars: the game's own spawners are Leonida's and are lef
 Swimming in the canal at 1270 -960 is confirmed in the game (`IS_PED_SWIMMING` true, height -0.06).
 
 The first run with traffic had no cars: `vc2vi_npcs.luau` works only inside a box with the north's coordinates. `gen_npcs.py` now replaces the box, the depot and the models for the beach and stops if one of them is not found in the script. Cars: 18 of the 27 classic names that `IS_MODEL_A_VEHICLE` knows; people: ten of the game's own beach and street models.
+
+### Traffic on the beach, and a crash
+
+With the box corrected, cars drive through Vespucci by themselves at 7 to 11 m/s, turn at corners and queue at the junctions; people walk at 2 m/s on the pavement. Cars placed in alleys and car parks (class 7) never set off: the game's drivers do not start there. `gen_npcs.py` marks those pieces, so only people appear on them.
+
+`VEHICLE::GET_CLOSEST_VEHICLE` can end the game. The function that decides whether a vehicle counts (`0x4BEBA70`) looks up the vehicle's object by its id (+0x9C) and reads field +0x650 of it without asking whether there is one. A vehicle that is just being made or taken away has none: the native fails at `0x4BEBB60`, and a moment later the game ends itself on purpose (`0x29E0880`, which writes to address 0). Seen once, in a test that calls the native 121 times per picture, but the traffic script uses it too. The plugin now leads this function through `counts`, which leaves such a vehicle out.
+
+`city_drive.sh` lets the game drive the player through the city for three minutes and takes a picture every 10 s: a test of roads, traffic, textures and collision as in normal play.
+
+**Correction.** The car count in the tours before this used model `0` instead of `"0x0"` and always gave 0. The traffic script did not run then, so the conclusion was right, but that number proved nothing.
+
+The next drive, with `counts` in place, did not crash in two minutes. Somebody on foot pulled the player out of the car, so the city reacts as in the stock game.
+
+### Lamps
+
+`make_lodlights.py` writes the beach's 5,778 lamps into the same pair of light files as the north's; all checks of `lodlight_check.py` pass. The script that fills in the lamp around the camera looks at all lamps in the north; with thousands it sorts them into squares of 100 m and looks at nine squares. Not seen at night yet.
+
+### Open: roads lose their texture
+
+At 1300 -1146 asphalt and kerb had no picture at all for more than a minute, with the player's own camera, while pavement, walls, bins and road markings were right. The same road was right a few minutes before. It is not video memory (5.9 of 8.1 GB in use). Known so far:
+
+- In the game's list of a pool (`image+0x929CF20`), the 8 bytes per texture are pages u32, pool u8, state u8 and **a place number** u16, given in the order of first use. An earlier note here called it the number of users. About 4,080 places were taken.
+- `0x4F66AC0` finds that record by key.
+- With `vc2vi_debug.txt` the plugin now writes every read of our textures to `vc2vi_reads.log`; `tex_reads.py` shows it by texture.

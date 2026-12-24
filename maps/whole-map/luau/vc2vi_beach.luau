@@ -1,6 +1,6 @@
 -- Los Santos in GTA VI, first area: the beach (Vespucci, Del Perro, Santa Monica). Made from vc2vi_sandy.luau by tools/beach_script.py.
 -- Results go to vise.log ("vc2vi:" lines).
-local INSIDE = 0 -- the last rows of CLOSE_LAMPS are indoors: lit day and night
+local INSIDE = @INSIDE -- the last rows of CLOSE_LAMPS are indoors: lit day and night
 local START = { 1200.0, -1410.0, 6.0 } -- Vespucci Beach; GTA V = here - (2400, 150, 0)
 local SAMPLE = "vc2vi_sarl_10_m54"
 local TELEPORT_AT_START = true
@@ -109,6 +109,14 @@ end)
 -- The lamps are in the game's own distant light files (tools/make_lodlights.py). The game leaves one out while the camera is
 -- within its range, so just then an ordinary light is drawn here. The table is written by make_lodlights.py.
 local CLOSE_LAMPS = {}
+--LAMPS--
+-- by squares of 100 m: a city has thousands of lamps
+local LAMP_AT = {}
+for n, l in ipairs(CLOSE_LAMPS) do
+    local k = math.floor(l[1] / 100) * 1000 + math.floor(l[2] / 100)
+    LAMP_AT[k] = LAMP_AT[k] or {}
+    table.insert(LAMP_AT[k], n)
+end
 local NEAR_POWER = 1.0
 local eye -- where the camera was in the last tick
 local lit, lit_tick, dusk = {}, 0, 0
@@ -131,10 +139,12 @@ vise.on_tick(function()
             local ok, cx, cy = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
             if ok and cx then x, y = cx, cy end
             -- those the camera can reach before the next look: 40 m on top of the range
-            for n, l in ipairs(CLOSE_LAMPS) do
+            local a, b = math.floor(x / 100), math.floor(y / 100)
+            for i = a - 1, a + 1 do for j = b - 1, b + 1 do for _, n in ipairs(LAMP_AT[i * 1000 + j] or {}) do
+                local l = CLOSE_LAMPS[n]
                 -- the last ones are indoors, lit day and night; the rest only after dark
                 if (dusk > 0 or n > #CLOSE_LAMPS - INSIDE) and (l[1] - x) ^ 2 + (l[2] - y) ^ 2 < (l[7] + 40) ^ 2 then table.insert(lit, { l, n > #CLOSE_LAMPS - INSIDE }) end
-            end
+            end end end
         end
     end
     do

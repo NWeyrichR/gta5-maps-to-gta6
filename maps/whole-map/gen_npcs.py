@@ -11,7 +11,7 @@ for l in open('D:/GTAV/out/nodes_all.txt'):
     if q[0] == 'n':
         raw = float(q[5]); p = area.place(float(q[3]), float(q[4]), raw); f = list(map(int, q[6:11]))
         special = f[1] >> 3 & 31   # kind of node: 0 = road; parking places, crossings and the like are not roads
-        if inside(p) and p[2] > .6 and special in (0, 15, 16, 17, 20): N[q[1], q[2]] = p; HWY[q[1], q[2]] = bool(f[2] & 64)
+        if inside(p) and p[2] > .6 and special in (0, 15, 16, 17, 20): N[q[1], q[2]] = p; HWY[q[1], q[2]] = bool(f[2] & 64); SPEC[q[1], q[2]] = bool(f[2] & 128 or f[0] & 8) and not f[2] & 64   # alley, car park, track: the game's drivers do not set off there
     else: L[q[1], q[2]].add((q[3], q[4])); W[(q[1], q[2]), (q[3], q[4])] = (int(q[7]) >> 5 & 7, int(q[7]) >> 2 & 7, int(q[6]) >> 4)   # lanes that way, lanes back, middle strip in metres (15: one track for both)
 A = {k: {m for m in L[k] if m in N and m != k} for k in N}
 for k in list(A):
@@ -37,7 +37,7 @@ while free and len(roads) < 160:
         if size(Q) > best[0]: best = (size(Q), Q, w)
     if best[0] < MIN: break
     K = best[1]; K = K[::-1] if any(way(a, b) < 0 for a, b in zip(K, K[1:])) else K   # one-way: the points go the way the cars go
-    roads.append([N[k] for k in K]); cross.append([N[k] for k in K[1:-1] if len(A[k]) > 2 and not HWY[k]]); free -= best[2]; laws.append([(*W.get((a, b), (1, 1, 0)), HWY[a] and HWY[b]) for a, b in zip(K, K[1:])])
+    roads.append([N[k] for k in K]); cross.append([N[k] for k in K[1:-1] if len(A[k]) > 2 and not HWY[k]]); free -= best[2]; laws.append([(*W.get((a, b), (1, 1, 0)), HWY[a] and HWY[b], SPEC[a] or SPEC[b]) for a, b in zip(K, K[1:])])
 def resample(P, step, where=None):
     D = [0.0]
     for a, b in zip(P, P[1:]): D.append(D[-1] + math.dist(a[:2], b[:2]))
@@ -78,7 +78,7 @@ def lanes(to, fro, mid, hwy):   # metres to the right of the line: right lane, l
     return a[0], a[1], -b[0], -b[1], a[0] + (3.4 if mid != 15 else 2.6), -(b[0] if fro else a[0]) - (3.4 if mid != 15 else 2.6)
 lines, sides, flags = [], [], []; Q, B, slot = [], [], []
 for K, law, C in zip(roads, laws, cross):
-    idx = []; F = resample(K, 1.0, idx); S = []; X = [lanes(*law[i]) for i in idx]; Y = []
+    idx = []; F = resample(K, 1.0, idx); S = []; X = [lanes(*law[i][:4]) for i in idx]; Y = []
     for k in range(len(F)):
         w = [(math.exp(-(j / 5.0) ** 2 / 2), F[min(max(k + j, 0), len(F) - 1)]) for j in range(-15, 16)]; n = sum(a for a, _ in w); S.append(tuple(sum(a * q[c] for a, q in w) / n for c in range(3)))
         w = [(math.exp(-(j / 9.0) ** 2 / 2), X[min(max(k + j, 0), len(F) - 1)]) for j in range(-24, 25, 2)]; n = sum(a for a, _ in w); Y.append(tuple(sum(a * q[c] for a, q in w) / n for c in range(6)))
@@ -88,8 +88,8 @@ for K, law, C in zip(roads, laws, cross):
     j = 0; side, flag = [], []
     for i, p in enumerate(P):
         while j < len(D) - 1 and D[j] < 4 * i: j += 1
-        to, fro, mid, hwy = law[idx[j]]; town = any(math.dist(p[:2], t[:2]) < t[2] for t in TOWNS)
-        side.append([round(x, 1) for x in Y[j]]); flag.append((1 if to else 0) + (2 if fro else 0) + (4 if hwy else 0) + (8 if town and not hwy else 0) + (16 if mid == 15 else 0) + (32 if not hwy and any(math.dist(p[:2], c[:2]) < 7 for c in C) else 0))
+        to, fro, mid, hwy, off = law[idx[j]]; town = any(math.dist(p[:2], t[:2]) < t[2] for t in TOWNS)
+        side.append([round(x, 1) for x in Y[j]]); flag.append((1 if to and not off else 0) + (2 if fro and not off else 0) + (4 if hwy else 0) + (8 if town and not hwy else 0) + (16 if mid == 15 else 0) + (32 if not hwy and any(math.dist(p[:2], c[:2]) < 7 for c in C) else 0))
     way_ = []   # the two footways of this road, smooth, and only where they go on for a while
     for col, sign in ((4, 1), (5, -1)):
         f = []

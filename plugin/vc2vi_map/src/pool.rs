@@ -64,6 +64,8 @@ static OPEN_ON: AtomicUsize = AtomicUsize::new(0);
 static ENQUEUE_ON: AtomicUsize = AtomicUsize::new(0);
 static SWAP: Mutex<()> = Mutex::new(());
 static STRANGE: AtomicU64 = AtomicU64::new(0);
+static WATCH: AtomicBool = AtomicBool::new(false); // with vc2vi_debug.txt: every read of ours goes to vc2vi_reads.log (ms, pool, place in k.bin, bytes, where to), see tools/tex_reads.py
+static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static NOTHING: [u8; 65536] = [0; 65536];
 
 fn load(folder: &std::path::Path) -> Result<Vec<Pool>, String> {
@@ -169,6 +171,11 @@ fn answer(r: &Request) -> Option<usize> {
         return None;
     }
     p.reads.fetch_add(1, Relaxed);
+    if WATCH.load(Relaxed) {
+        if let Ok(mut l) = SEEN.lock() {
+            l.push(format!("{} {} {} {} {:x} {:x} {:x}\n", unsafe { GetTickCount64() }, p.path.as_bytes()[p.path.len() - 8] - b'0', at - p.gap, r.size, r.destination, r.page, r.options));
+        }
+    }
     Some(p.data + (at - p.gap) as usize)
 }
 
@@ -253,7 +260,7 @@ unsafe fn hook(base: usize) -> Option<()> {
     (put(methods + 8 * OPEN_FILE, open_file as *const () as usize) && put(works + 8 * ENQUEUE, enqueue as *const () as usize)).then_some(())
 }
 
-/// For the log: the game's own table of a pool (image + 0x929CF20, by pool; +0 a record of 8 bytes per texture: pages u32, pool u8, state u8, users u16; +0x20 their number),
+/// For the log: the game's own table of a pool (image + 0x929CF20, by pool; +0 a record of 8 bytes per texture: pages u32, pool u8, state u8, place number u16; +0x20 their number),
 /// how many of ours are in it, how many are in use and what state they are in.
 fn own_view(base: usize, p: &Pool) -> Option<String> {
     let n = get::<u32>(base + 0x929_CF18)?;
@@ -307,6 +314,14 @@ pub fn start(base: usize, dir: PathBuf) {
     let (mut said, mut tries, mut round) = (String::new(), 0, 0);
     loop {
         round += 1;
+        WATCH.store(dir.join("vc2vi_debug.txt").exists(), Relaxed);
+        let seen = SEEN.lock().map(|mut l| std::mem::take(&mut *l)).unwrap_or_default();
+        if !seen.is_empty() {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("vc2vi_reads.log")) {
+                let _ = f.write_all(seen.concat().as_bytes());
+            }
+        }
         if dir.join("vc2vi_debug.txt").exists() && round % 15 == 0 {
             for p in POOLS.get().unwrap() {
                 log(&dir, &format!("textures: {} asked {} times, new data {}; {}", p.path, p.asked.load(Relaxed), p.reads.load(Relaxed), own_view(base, p).unwrap_or_default()));
