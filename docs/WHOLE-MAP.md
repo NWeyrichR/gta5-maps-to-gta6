@@ -11,7 +11,14 @@ Order of one area, each step with its script in `maps/whole-map/`:
 5. `beach_data.sh`: collision of the ground and of the objects, places of props, plants and rocks.
 6. `remaster.sh`: the tiles, in two parts.
 
+7. `export_part.sh beach all lod` and `slod`, then `far.sh`: collision and the versions seen from far away.
+8. `beach_map.sh`: types, map files, checks, the stream folder. `use_beach.sh on|off` swaps the beach and the north in the game.
+
+The plugin reads where the map lies from `plugins/vc2vi_where.txt` (`scenery x y z reach`, `ported x0 y0 x1 y1`). Before, the north's centre and 6,800 m were fixed in the code. The beach is about 7,700 m away and would never have loaded.
+
 ## Mistakes to avoid
+
+- `make_far.py` cut off everything west of x 2200, so that nothing hung over Leonida. That is where the whole beach lies.
 
 - The north's textures are shared as hard links. `fix_alpha.py` writes in place, so everything the north has is marked as done first. Otherwise the installed map changes too.
 - `fix_magenta.py` paints pure magenta placeholders grey. It also hit `ah_pinkneon`, a real pink neon light. Names with "neon" are now left alone; check its printed list for each new area.

@@ -408,8 +408,27 @@ fn is_light(slot: usize) -> bool {
 // Our own scenery (tools/gen_map.py), found by 64-bit name: near, far and coarse level of detail. They only load when a script asks.
 const ENTRIES: usize = 0x38; // store: records of 0x30 bytes, +0x18 = 64-bit name
 const SCENERY: [u64; 3] = [0x5a2a4dbd728be8dc, 0xd3372bd3fc0eafd4, 0xa697c6e4b050a4a9];
-const SCENERY_CENTRE: [f32; 3] = [3400.0, 5900.0, 0.0]; // the maps load by distance from here ...
-const SCENERY_REACH: f32 = 6800.0; // ... up to this many metres: not in the city
+// Where the ported map lies. plugins/vc2vi_where.txt, one line each: "scenery x y z reach" (the maps load by distance from that point, up to
+// that many metres) and "ported x0 y0 x1 y1" (its box). Without the file: the north of San Andreas.
+struct Where { centre: [f32; 3], reach: f32, ported: [f32; 4] }
+fn read_where(text: &str) -> Where {
+    let mut w = Where { centre: [3400.0, 5900.0, 0.0], reach: 6800.0, ported: [1100.0, 3100.0, 5700.0, 8600.0] };
+    for l in text.lines() {
+        let mut words = l.split_whitespace();
+        let kind = words.next().unwrap_or("");
+        let v: Vec<f32> = words.map_while(|q| q.parse().ok()).filter(|q: &f32| q.is_finite()).collect();
+        match (kind, v.as_slice()) {
+            ("scenery", [x, y, z, r]) if *r > 0.0 => { w.centre = [*x, *y, *z]; w.reach = *r }
+            ("ported", [a, b, c, d]) if a < c && b < d => w.ported = [*a, *b, *c, *d],
+            _ => {}
+        }
+    }
+    w
+}
+fn place() -> &'static Where {
+    static W: std::sync::OnceLock<Where> = std::sync::OnceLock::new();
+    W.get_or_init(|| read_where(&std::fs::read_to_string(here().join("vc2vi_where.txt")).unwrap_or_default()))
+}
 const SCENERY_HALF: [i16; 3] = [9000, 9000, 6000]; // half size of the box the camera must be in
 const ON_REQUEST_COLUMN: usize = 0x18; // boxes: one u16 per map, 0x80 = left out of the search by distance
 const ON_REQUEST: u32 = 0x100; // record +0x24: the map only loads when a script asks; without it, by distance like most others
@@ -497,7 +516,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         for k in 0..3 {
             centre[k] = ptr(store + 0xC8 + 0x50 + 0x10 * k)? + 4 * slot;
         }
-        let want = SCENERY_REACH * SCENERY_REACH;
+        let want = place().reach * place().reach;
         let f = get::<u32>(flags)?;
         if get::<[i16; 6]>(at)? == new && get::<f32>(reach)? == want && f & ON_REQUEST == 0 && mark & 0x80 == 0 && has & HAS_LISTS != 0 {
             return None;
@@ -507,7 +526,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         }
         unsafe {
             for k in 0..3 {
-                (centre[k] as *mut f32).write_unaligned(SCENERY_CENTRE[k]);
+                (centre[k] as *mut f32).write_unaligned(place().centre[k]);
             }
             (at as *mut [i16; 6]).write_unaligned(new);
             (reach as *mut f32).write_unaligned(want);
@@ -673,9 +692,9 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Option<usize> {
 // the city nothing changes; only pieces several kilometres away go.
 const CULL: bool = true;
 const SLOT_COUNT: usize = 0x9C; // store: number of map files
-const PORTED: [f32; 4] = [1100.0, 3100.0, 5700.0, 8600.0]; // x y x y
 fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
     let store = base + MAP_STORE;
+    let ported = place().ported;
     let Some(count) = get::<u32>(store + SLOT_COUNT).map(|n| n as usize).filter(|n| *n > 1000 && *n < 400_000) else { return 0 };
     let column = |o: usize| ptr(store + 0xC8 + o).filter(|p| writable(*p, 4 * count));
     let (Some(cx), Some(cy), Some(reach)) = (column(0x50), column(0x60), column(0x80)) else { return 0 };
@@ -683,8 +702,8 @@ fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
     for slot in (0..count).filter(|s| !is_light(*s) && !ours.contains(s)) {
         let at = |p: usize| (p + 4 * slot) as *mut f32;
         let (x, y, r2) = unsafe { (at(cx).read_unaligned(), at(cy).read_unaligned(), at(reach).read_unaligned()) };
-        let dx = (PORTED[0] - x).max(x - PORTED[2]).max(0.0);
-        let dy = (PORTED[1] - y).max(y - PORTED[3]).max(0.0);
+        let dx = (ported[0] - x).max(x - ported[2]).max(0.0);
+        let dy = (ported[1] - y).max(y - ported[3]).max(0.0);
         let near2 = dx * dx + dy * dy; // to the closest point of the area; next to 0 = lies in it (sea bed): left alone
         if r2.is_finite() && near2 > 100.0 && r2 > near2 {
             unsafe { at(reach).write_unaligned((near2.sqrt() - 5.0).powi(2)) };
