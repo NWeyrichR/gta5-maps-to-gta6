@@ -22,3 +22,9 @@ An archetype points to its list of extensions at +0x90 (offset << 20 | number of
 - For tests: `TASK::TASK_CLIMB_LADDER "h,b->"` and `PED::_IS_PED_CLIMBING_LADDER "h->b"`.
 
 Sloping stairs need nothing of the kind: GTA V marks the stairs in its collision, and the mark is copied (see [Static collision](STATIC-COLLISION.md)). Not looked at in the game yet.
+
+## Diagonal stairs: test in the game
+
+`stairs.sh` runs `stairs_test.luau` and holds W. One flight in Sandy Shores (foot 4171.4 4065.7, top 4174.6 4058.6) was climbed from z 4.7 to 9.0 without getting stuck. The pace drops from 1.8 to 1.4 m/s on the steps. Whether that is the game's own stairs animation or only the slope was not proven; other flights were not tried.
+
+`ENTITY::SET_ENTITY_HEADING` takes radians.

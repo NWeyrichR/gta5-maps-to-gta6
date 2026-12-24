@@ -1,27 +1,23 @@
--- death_test: holds the player 72 s of game time at each point; the game kills people who are too far out at sea
-local function call(fn, sig, ...) return pcall(vise.native.call, fn, sig, ...) end
-local P = { {4900, 5300}, {3900, 6600}, {3400, 7500}, {4900, 5900}, {4400, 6600}, {3900, 7300}, {4400, 5900}, {5000, 4600} }
-local k, t0, last, rest = 1, nil, 0, 0
+-- death_test: kills the player once at Sandy Shores and says every 10 ticks what happens: dead or not, place, camera, speed of time, fades.
+local t = 0
+local X, Y, Z = 3747.0, 3818.0, 4.5
+local function say(s, ...) vise.log("death_test: " .. string.format(s, ...)) end
+local function call(f, s, ...) local r = table.pack(pcall(vise.native.call, f, s, ...)) if not r[1] then say("%s: %s", f, tostring(r[2])) return nil end return table.unpack(r, 2, r.n) end
+local was
 vise.on_tick(function()
-    if k > #P then return end
-    local _, now = call("MISC::GET_GAME_TIMER", "->i32")
-    local _, me = call("PLAYER::PLAYER_PED_ID", "->h")
-    if now < rest then return end
-    local p = P[k]
-    if not t0 then
-        t0 = now
-        call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", me, p[1], p[2], 60.0, false, false, false, 0.0)
-        call("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", me, true)
+    t += 1
+    if t > 1500 then return end
+    local me = call("PLAYER::PLAYER_PED_ID", "->h")
+    if t == 10 then call("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", me, X, Y, Z, false, false, false, 0.0) call("CLOCK::SET_CLOCK_TIME", "i32,i32,i32,b->", 12, 0, 0, true) end
+    if t >= 500 and t < 520 and call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", me, true) ~= true then
+        call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b,b->", me, false, false)
+        call("ENTITY::SET_ENTITY_HEALTH", "h,i32,h,u32->", me, 0, string.rep("\0", 16), 0)
     end
-    if now - last < 1000 then return end
-    last = now
-    local _, x, y = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, true)
-    local _, dead = call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", me, true)
-    local _, hp = call("ENTITY::GET_ENTITY_HEALTH", "h->i32", me)
-    local gone = not x or (x - p[1]) ^ 2 + (y - p[2]) ^ 2 > 2500
-    if dead == true or gone or now - t0 > 72000 then
-        vise.log(string.format("vc2vi death: %d %d: %s after %.0f s, health %s", p[1], p[2], dead == true and "DEAD" or gone and "MOVED AWAY" or "alive", (now - t0) / 1000, tostring(hp)))
-        k += 1; t0 = nil
-        if dead == true or gone then rest = now + 25000 end -- wait for the respawn
+    if t == 200 then say("ready before") elseif t == 515 then say("ready down") elseif t == 900 then say("ready after") elseif t == 1490 then call("ENTITY::SET_ENTITY_INVINCIBLE", "h,b,b->", me, true, false) say("end") end
+    if t >= 490 and t < 900 and t % 10 == 0 then
+        local x, y, z = call("ENTITY::GET_ENTITY_COORDS", "h,b->v3", me, false)
+        local cx, cy, cz = call("CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
+        say("t %d ms %s dead %s health %s at %.1f %.1f %.1f heading %.0f camera %.1f %.1f %.1f gamecam %s faded %s", t, tostring(call("MISC::GET_GAME_TIMER", "->i32")), tostring(call("PED::IS_PED_DEAD_OR_DYING", "h,b->b", me, true)), tostring(call("ENTITY::GET_ENTITY_HEALTH", "h->i32", me)), x, y, z, call("ENTITY::GET_ENTITY_HEADING", "h->f32", me) or -1, cx, cy, cz,
+            tostring(call("CAMERA::IS_GAMEPLAY_CAM_RENDERING", "->b")), tostring(call("CAMERA::IS_SCREEN_FADED_OUT", "->b")))
     end
 end)

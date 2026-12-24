@@ -2,13 +2,14 @@
 
 ## Calm death (`vc2vi_death.luau`, key O)
 
-Aim: no "wasted" screen, no colour change, no slow motion, no loading; the player gets up where they fell. **Not proven yet**: the last version fixed the call below and still has to be tried.
+The player gets up where they fell: no "wasted" screen, no colour change, no slow motion, no loading. **Tested in the game** by killing the player on foot (`death_test.luau`): up again after 1.3 s at the same place, the screen never faded, the camera behind the player. Not tested yet: the slow camera of a car crash, and a death in a car or in water.
 
 - every tick while dead: `GRAPHICS::ANIMPOSTFX_STOP_ALL`, `GRAPHICS::CLEAR_TIMECYCLE_MODIFIER`, `MISC::SET_TIME_SCALE 1.0`
-- after 60 ticks: `NETWORK::NETWORK_RESURRECT_LOCAL_PLAYER "v3,f32,i32,i32,h,b->"`. The handle is 16 zero bytes. This version of VISE refuses the type `_` in a signature.
+- after 1300 ms: `NETWORK::NETWORK_RESURRECT_LOCAL_PLAYER "v3,f32,i32,i32,h,b->"`. The handle is 16 zero bytes. This version of VISE refuses the type `_` in a signature. The time is in milliseconds, not ticks, so it does not depend on the frame rate. It must be short: the game cuts to its death camera, 6 m away, after about 1800 ms.
+- then `CAMERA::_RESET_GAMEPLAY_CAM_HEADING_AND_PITCH`, or the camera stands in front of the player. It does nothing while the death camera is still on, so the script waits until `CAMERA::IS_GAMEPLAY_CAM_RENDERING` is true.
 - `CAMERA::_FORCE_CINEMATIC_CAM_RENDERING false`, `CAMERA::_FORCE_CINEMATIC_VEHICLE_CAM false`, and `_TRIGGER_CINEMATIC_CAM_EXIT` while one is on
 
-O turns all of it off and on again.
+O turns all of it off and on again (tested).
 
 ## Known problem: the game's own respawn hangs
 
