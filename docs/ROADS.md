@@ -83,7 +83,7 @@ The script `vc2vi_npcs.luau` only decides how many there are, where they appear 
 
 ## Footways
 
-Status, 24 December 2026: generated and checked against the data; **not yet seen in the game**.
+Status, 24 December 2026: measured in the game. In Sandy Shores people were moving in 70 of 76 samples, on the line of the footway. In Paleto Bay they walk too (1 to 2 m/s); before, none of 92 samples moved. No picture with a walker in it yet.
 
 **Problem.** People stood still in the road. Two causes: they were placed 3.4 m beside the middle of the lane, which is about 0.6 m beside the lane; and `TASK_WANDER_STANDARD` left them standing. We think it needs GTA VI's navigation mesh, which this map does not have. Around Sandy Shores most of them did move (98 of 141 samples), and we do not know why there and not in Paleto Bay.
 
@@ -101,6 +101,6 @@ The person then gets `TASK::TASK_GO_STRAIGHT_TO_COORD` to a point 12 m further a
 
 ## Braking before a bend or junction
 
-Status: written; **speeds not yet measured in the game**.
+Status, 24 December 2026: measured in the game. 200 samples in junctions: 7.1 m/s on average, 9.3 at most. The same streets are driven at up to 13 m/s.
 
 The speed for every point of a road was already worked out with braking distance, but the script asked for the *higher* value of the two directions. Before a bend that is the value of the cars coming out of it, so nobody braked. Now the car's direction is taken from its last two places, the lowest limit within the next 2 s of driving counts, and a car is asked every 30 ticks instead of 90. Junctions off the highway (nodes with more than two neighbours, flag 32) have a limit of 7.5 m/s.

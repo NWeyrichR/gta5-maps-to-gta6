@@ -69,3 +69,9 @@ There is now no sea under the Alamo Sea or under the land round it. Rivers are t
 - `WATER::_SET_GLOBAL_WATER_HEIGHT_OFFSET "f32->"` moves the whole ocean.
 - **Water objects in the map file.** Stock lakes also have surface pieces (`cd4709973b506cd2`, 64 x 64 m) and volumes (`3379f05dca9a6e90`). They show waves, but nobody swims in them.
 - **A collision sheet** with the filter of stock water (`0x8000000, 0, 0x3e00000, 0`, material `0x84004d9c`), as an object and as fixed collision of the map: the player falls through. Swimming asks the table, not the collision.
+
+## Water for the whole map
+
+Counted on 24 December 2026, **not yet tried in the game**. The ocean is left to GTA VI's own sea; only lakes and rivers become pieces. GTA V has 102 such quads, at 30, 160 and 196 m. Cut at the 512 m cells they become 173 pieces, one more than the 172 free numbers. `maps/whole-map/make_water.py` joins neighbouring rectangles of the same cell, height and opacity: 145 pieces, with the same area.
+
+Because water can lie at any height, the whole map can stand at GTA V's own heights. The 30 m drop round the Alamo Sea, and the ramp in the mountains that made up for it, are not needed there (`maps/whole-map/area.py`).

@@ -75,3 +75,18 @@ These packages can be left out as well; the game loads and runs without them:
 Side effect: the game's normal respawn hangs on a black screen, see [DEATH-AND-CAMERAS.md](DEATH-AND-CAMERAS.md).
 
 Still left of Leonida: its inland rivers and lakes, and part of its lights.
+
+## The border also breaks vehicles
+
+Found on 24 December 2026, **not solved yet**. Outside GTA VI's own playable area the game wears a vehicle down until it stops. Test: `car_border.luau`, a parked car, health values from 0 to 1.
+
+| Place | Engine | Body | Player |
+|---|---|---|---|
+| 4900 6600 60, beyond the border | 0.026 after 5 s, 0 after 25 s; will not drive | 0.82 after 25 s | unhurt |
+| 4300 3950 60, control | 1 for 40 s | 1 | unhurt |
+
+`who_calls.py` puts a hardware breakpoint on up to four functions of the running game and prints the call stacks; it writes nothing to the code. During the damage these were **not** called: `0x2B831E0`, `0x5B3B140`, `0x1D64C00` (the way a script damages a part) and `0x4BC3070` (the effect list behind the border's death). The tool itself was checked on a function that is called all the time. Next: the effect routines that name the engine's hash `0xC647B0E0` (`0x4795880`, `0x479A670`, `0x479E8F0`).
+
+Careful: letting go of the game with a breakpoint still pending ended it once. The tool now empties the queue first; that change has not been tried yet.
+
+A plugin build that also logged effect kinds met two crashes while loading, both at `0x968724` (a table of 400 entries full). The build before it loaded at the first try. One trial each way does not prove the cause.
