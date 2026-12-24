@@ -270,6 +270,7 @@ local function no_leonida_cars()
 end
 -- GTA VI's story scripts keep putting empty cars on Leonida's streets, under our ground. One place of a 7 x 7 grid is looked at every 5 ticks; an empty car of a script's (population type 8), not ours, more than 12 m below the player goes away
 local below = 0
+local report = nil
 local function clear_below(px, py, pz)
     below = (below + 1) % 49
     local ok, h = call("VEHICLE::GET_CLOSEST_VEHICLE", "v3,f32,u64,i32->h", px + (below % 7 - 3) * 56, py + (below // 7 - 3) * 56, 4.0, 40.0, "0x0", 127)
@@ -765,17 +766,22 @@ vise.on_tick(function()
             table.remove(list, i)
         end
     end
-    if tick % 600 == 0 and #list > 0 then
-        local t = {}
-        for _, o in ipairs(list) do if o.x then
+    -- the report: one of ours each tick. All in one tick passes the 120000 steps a callback may take where roads are long, and VISE then stops the whole script
+    if tick % 600 == 0 and #list > 0 then report = { left = table.clone(list), t = {} } end
+    local o = report and table.remove(report.left)
+    if o then
+        if o.x and exists(o.car or o.ped) then
             road_of(o)
-            local _, _, z = pos(o.car or o.ped)
-            local rz = ground((nearest(o.x, o.y)), o.dir, place((nearest(o.x, o.y)), o.dir, o.lane))
             local along, _, right = nearest(o.x, o.y)
+            local side = place(along, o.dir, o.lane)
+            local _, _, z = pos(o.car or o.ped)
             local _, speed = call("ENTITY::GET_ENTITY_SPEED", "h->f32", o.car or o.ped)
             -- place, height above the ground, speed in m/s, metres beside its lane
-            table.insert(t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - rz, tonumber(speed) or -1, tostring(o.lane), right * o.dir - place(along, o.dir, o.lane)))
-        end end
+            table.insert(report.t, string.format("%s %.0f %.0f %+.1f v%.0f lane%s %+.1f", o.kind, o.x, o.y, (z or 0) - ground(along, o.dir, side), tonumber(speed) or -1, tostring(o.lane), right * o.dir - side))
+        end
+    elseif report then
+        local t = report.t
+        report = nil
         if made.jn then log("junctions: %d times, mean %.1f m/s, fastest %.1f", made.jn, made.jv / made.jn, made.jmax) end
         log("cars %d people %d made %d/%d removed %d failed %d noseat %d stuck %d orphans %d trash %d upset %d hidden %d taken %d hits %d passes %d free %d depot %d again %d below %d: %s", count("car"), count("walk"), made.cars, made.people, made.removed, made.failed,
             made.noseat, made.stuck, made.orphans, #trash, made.upset or 0, made.hidden or 0, made.taken or 0, made.hits or 0, made.passes or 0, #free, #pool, used, made.below or 0, "")

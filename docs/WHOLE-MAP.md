@@ -226,3 +226,9 @@ They only come or go with a new visit to the place. Frame rate at 1790 -95, goin
 A few more, five to seven near 1768 -250, are real vehicles of the story's scripts (inferred: population type 8, and they came back after deleting with our script off). The switches do not reach those; `clear_below` deletes an empty script car that is not ours and more than 12 m below the player.
 
 **The mistake on the way:** the first tests counted with `GET_CLOSEST_VEHICLE`. It sees only the few script cars, not the parked ones, so every switch and every file left out (`ai/carparks`, `gameshape_extra/vehiclegen_*`, `ai/vehiclepoints.meta`, `gameshapes/americas_vault/`) seemed to do nothing. What those files do to the parked cars was not looked at again. Look at a picture before trusting a count. One result stands: without the whole of `gameshapes/` the game never leaves the loading screen.
+
+## Airport and port (24 December 2026)
+
+`area_lists.py south 5 1,-65,24,-42 airport_01,port_01`, then `BOX=-3000,-3650,1500,1050 whole_area.sh south 5`: 179 maps, 68 minutes without a stop, no model missing. The map is now 318 tiles, 2,414 files, 3.7 GB, 393 collision files, 61 road regions with 25,851 nodes. One collision tile, 20_-48, is left out on purpose: it holds only the sheet of water of a canal. Pictures from runway, terminal, container port and oil port are complete; the longest standstill after entering was 0.9 s.
+
+**The traffic stopped dead.** On the bridge near 2690 -2500 cars stood in the lane for good. The traffic script had been stopped by VISE: `Luau execution budget exceeded`, a callback may take 120,000 steps. Every 600 ticks a report for the log looked up the place of every car on its road, three times each, all in one tick. With the longer roads of the south that was too much. The report now handles one car per tick. When cars stand still, look for `on_tick handler stopped` in `vise.log` first.
