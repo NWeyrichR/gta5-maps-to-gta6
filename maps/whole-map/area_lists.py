@@ -1,6 +1,7 @@
 """area_lists.py <area> <parts> <tiles x0,y0,x1,y1> <district>[,district ...]: spreads the districts' maps over <parts> lists of about the same number of entities. NORMAL: script maps that show the everyday state."""
 import sys, re, os
-NORMAL = set('vb_29_day vb_29_day_lod vb_30_day vb_33_dayprops vb_34_day vb_35_day vb_36_day hut05_open hut06_open'.split())
+NORMAL = set('vb_29_day vb_29_day_lod vb_30_day vb_33_dayprops vb_34_day vb_35_day vb_36_day hut05_open hut06_open '
+    'dt1_03_gr_closed dt1_03_shutter atriumglstatic dt1_05_hc_remove dt1_05_hc_remove_lod dt1_05_fib2_normal dt1_17_oldbill dt1_17_oldbill_lod dt1_21_prop_lift_on fiblobbyfake fiblobbyfake_lod fakeint fakeint_lod rc12b_default bh1_08_carparkdoor bh1_16_doors_shut bh1_47_joshhse_unburnt bh1_47_joshhse_unburnt_lod facelobbyfake facelobbyfake_lod jewel2fake jewel2fake_lod golfflags sc1_01_oldbill sc1_01_oldbill_lod sc1_14_oldbill sc1_14_oldbill_lod sc1_21_stay_closed sc1_30_keep_closed carwash_with_spinners coroner_int_off kt_carwash ferris_finale_anim ferris_finale_anim_lod v_tunnel_hole v_tunnel_hole_lod'.split())   # Los Santos before any mission: banks, lobbies and the jewellery closed, old billboards, house not burnt
 area, k, box, ds = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4].split(',')
 N = {}
 for l in open('D:/GTAV/out/region_all.txt', encoding='utf-8'):

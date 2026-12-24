@@ -201,7 +201,15 @@ A car pushed into the car park at 2419 -581 fell into the void, although floor a
 
 `interiors.py` collects the places from the export logs, `v_bound.py` puts the file at each of them. Files in own coordinates that stand nowhere (versions of the online game) are left out. `redo_bounds.sh` builds only the tiles that differ from the last run, in a folder of its own; `take_bounds.sh` installs them. 57 of 268 tiles changed. `stand_in.luau` put the player into six of them (three car parks, two tunnels, a barber): the floor held in all.
 
-Still open: a gap in the service road under the plaza, from 2419 -581 north to about 2410 -520 (`hole_map.py` draws it); it is no interior. Also left out so far are 324 map pieces that GTA V's scripts switch on (`out/maps_script.txt`); most belong to missions, some to the everyday city, such as `dt1_03_gr_closed`.
+### A bank without walls: files a patch emptied
+
+Near 2419 -581 a car fell out of the world. It looked like a gap in the service road; it was the dead space behind the wall of the bank, and wall and plaza were drawn but not solid (`wall_between.py`, `mesh_floor.py` and `hole_map.py` show this without the game).
+
+GTA V keeps several copies of a file and the newest counts. Update `patchday2ng` holds nearly empty copies of a few collision files: `dt1_03_0.ybn` 565 KB in the original, 8 KB there; also `dt1_19_0.ybn` and a piece of the motorway, `fwy_04_0.ybn`. The extractor (`cwx bounds`, `cwx_bounds_Program.cs`) now keeps the copy before when the newest has less than a third of its size. That touched 12 files and 24 of our tiles.
+
+### Map pieces that scripts switch on
+
+`pick_maps.py` leaves out 324 maps that GTA V's scripts switch on and off, because most show a mission. Some are the everyday city: the lid of the plaza (`dt1_03_gr_closed`), closed fronts, old billboards. `NORMAL` in `area_lists.py` names the ones we take; the choice is from knowledge of the single player story before its first mission, not read from the scripts.
 
 ## Leonida's cars under the ground (24 December 2026)
 

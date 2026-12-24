@@ -1,6 +1,6 @@
 #!/bin/bash
 # data.sh: collision, props, plants and rocks of the beach (GTA V coordinates), two exports at a time, each only with 5 GB free
-cd /d/GTAV; G="D:/SteamLibrary/steamapps/common/Grand Theft Auto V Enhanced"; X=/d/VC2VI/tools/cwx/bin8/cwx.exe; M=@D:/GTAV/extract/props/maps.txt; BOX="${BOX:--3000,-2850,650,1050}"; O=D:/GTAV/extract
+cd /d/GTAV; G="D:/SteamLibrary/steamapps/common/Grand Theft Auto V Enhanced"; X=/d/VC2VI/tools/cwx/bin9/cwx.exe; M=@D:/GTAV/extract/props/maps.txt; BOX="${BOX:--3000,-2850,650,1050}"; O=D:/GTAV/extract
 T=/e/Temp/claude/9519414f725d5b3e/d0e42442-7282-4ae9-bc3b-a5d0765725ea/tasks/buhby7ty1.output; for k in $(seq 1 360); do grep -q "POOL DONE" $T && break; grep -qE "DIED|NOT DONE" $T && { echo TEXTURES FAILED; exit 1; }; sleep 5; done
 room() { for k in $(seq 1 120); do [ $(awk '/MemFree/{print int($2/1024)}' /proc/meminfo) -gt 5000 ] && return; sleep 5; done; }
 run() { n=$1; shift; room; nice -n 10 "$@" > out/$n.log 2>&1; echo "$n exit $? $(tail -n 1 out/$n.log | cut -c1-120) $(date +%T)"; }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # redo_bounds.sh: collision again into out/vb_new, compared with out/vb triangle by triangle; only tiles that differ are built. Nothing of out/vb is touched
-set -o pipefail; cd /d/GTAV; export PROPS=1 VB=D:/GTAV/out/vb_new/; mkdir -p out/vb_new/split
+set -o pipefail; cd /d/GTAV; [ -e out/vb_new ] && mv out/vb_new out/old_vb_new_$(date +%s)   # its files are hard links of the installed ones: never write into them
+export PROPS=1 VB=D:/GTAV/out/vb_new/; mkdir -p out/vb_new/split
 python tools/interiors.py && python tools/v_bound.py split || exit 1; echo "split $(date +%T)"
 python - <<'E' || exit 1
 import sys,glob,os;sys.path.insert(0,'D:/VC2VI/pylib');import numpy as np
