@@ -13,6 +13,7 @@
 //! the box in its own table, not by the one in the file, so the two boxes are stretched here until they hold the island.
 //! A death runs in slow motion in the game; while our script says the player is dead, the time scales are held at 1 (see CALM DEATH).
 //! Only cells without a file are written. Plain ASI for build 1.0.2.1 (checked by PE timestamp); log: vc2vi_map.log.
+mod pool;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -476,6 +477,7 @@ fn loose(base: usize, slot: usize) -> Option<bool> {
     Some(handle != 0 && handle < 0x1_0000)
 }
 
+const HAS_LISTS: u16 = 0x400;
 /// The store keeps the box and distance of the stock file: gives our maps theirs. Only while the map comes from a loose file.
 fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
     let one = |slot: usize| -> Option<()> {
@@ -489,16 +491,18 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         let flags = ptr(store + ENTRIES)? + 0x30 * slot + 0x24;
         let search = ptr(store + 0xC8 + ON_REQUEST_COLUMN)? + 2 * slot;
         let mark = get::<u16>(search)?;
+        let content = flags + 4; // u16 like CMapData +0x84. A map with prop instance lists needs 0x400: without it the game drops the file after loading while its plants still point into it
+        let has = get::<u16>(content)?;
         let mut centre = [0usize; 3];
         for k in 0..3 {
             centre[k] = ptr(store + 0xC8 + 0x50 + 0x10 * k)? + 4 * slot;
         }
         let want = SCENERY_REACH * SCENERY_REACH;
         let f = get::<u32>(flags)?;
-        if get::<[i16; 6]>(at)? == new && get::<f32>(reach)? == want && f & ON_REQUEST == 0 && mark & 0x80 == 0 {
+        if get::<[i16; 6]>(at)? == new && get::<f32>(reach)? == want && f & ON_REQUEST == 0 && mark & 0x80 == 0 && has & HAS_LISTS != 0 {
             return None;
         }
-        if !writable(at, 12) || !writable(reach, 4) || !writable(flags, 4) || !writable(search, 2) || centre.iter().any(|p| !writable(*p, 4)) {
+        if !writable(at, 12) || !writable(reach, 4) || !writable(flags, 6) || !writable(search, 2) || centre.iter().any(|p| !writable(*p, 4)) {
             return None;
         }
         unsafe {
@@ -509,6 +513,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
             (reach as *mut f32).write_unaligned(want);
             (flags as *mut u32).write_unaligned(f & !ON_REQUEST);
             (search as *mut u16).write_unaligned(mark & !0x80);
+            (content as *mut u16).write_unaligned(has | HAS_LISTS);
         }
         Some(())
     };
@@ -1290,6 +1295,8 @@ fn run() {
         std::thread::sleep(std::time::Duration::from_millis(if own_level { 5 } else { 1000 }));
     };
     log(&dir, &format!("game image at {base:#x}"));
+    let folder = dir.clone();
+    std::thread::spawn(move || pool::start(base, folder));
     let on_map = names.len(); // the first ones are labels of the pause map, the others only words
     let places = load_areas(&dir, base, &mut names);
     let _ = AREAS.set((base, places));

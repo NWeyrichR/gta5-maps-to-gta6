@@ -57,8 +57,17 @@ if os.path.exists(R + 'water.txt'):
         kind, x, y, z = l.split(); k, j, lod = WATER[kind]
         near.append(ent(f'water_{i}', (float(x), float(y), float(z)), lod, level(5) + ((0x20, 'Q', k), (0x44, 'I', j), (0x48, 'I', 0x180014))))
 key = {int(l.split(' ', 1)[0], 16): l.rstrip('\n').split(' ', 1)[1] for l in open(R + 'map_names.txt') if l.strip()}; os.makedirs(R + 'maps', exist_ok=True)
+import make_props; near += make_props.load()   # GTA VI's fences, bins ... as ordinary entities
+# GTA VI's plants in place of GTA V's (make_veg.py). VC2VI_VEG: none, all, or a0,a1,b0,b1 (tiles)
+import make_map_veg, make_veg
+VEG = os.environ.get('VC2VI_VEG', 'none'); PLANTS = None
+if VEG != 'none':
+    a0, a1, b0, b1 = (0, 99, -99, 0) if VEG == 'all' else map(int, VEG.split(',')); import make_cover; _only = {(i, j) for i in range(a0, a1 + 1) for j in range(b0, b1 + 1)} if VEG != 'all' else None; vn, vf, _ = make_veg.lists({(i, j) for i in range(a0, a1 + 1) for j in range(b0, b1 + 1)} if VEG != 'all' else None, make_cover.load(_only) if os.environ.get('COVER', '1') == '1' else ()); PLANTS = dict(near=vn, far=vf, coarse=None)
+    for l in vn: l['up'] += (1 + len(far)) if l['up'] >= 0 else 0   # +0x5C counts the parent file's entities first (the stock prop, the simple tiles), then its lists (read in the game: 23d0c70)
 for k, E in (('near', near), ('far', far), ('coarse', coarse)):
     off, h = SLOTS[k]; nm = key[h]; assert mm3_64(nm) == h, nm; assert len({e['name'] for e in E}) == len(E)
+    if PLANTS and PLANTS[k]:
+        f, d, g = make_map_veg.write(off, E, PLANTS[k], LOADS, AREA, k); print('plants', *make_map_veg.check(d, g)); open(f'{R}maps/{nm}.zmap', 'wb').write(f); print(k, len(E), 'entities', len(d) >> 10, 'KB', nm); continue
     d = write_map(stock_page(off), E, LOADS, AREA); Meta(d); open(f'{R}maps/{nm}.zmap', 'wb').write(pack(3, d)); print(k, len(E), 'entities', len(d) >> 10, 'KB', nm)
 print('tiles', len(ss), 'without a simple version', lone, 'detail', len(sd), 'simple', len(simple), 'blocks', len(cwhere))
 # What carries the player: the game gives scenery from a map file no physics, so the main script puts the same piece there once more, unseen, close to the player.

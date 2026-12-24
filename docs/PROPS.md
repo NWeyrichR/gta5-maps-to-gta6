@@ -1,6 +1,6 @@
 # Props that move, bend and break (fragments)
 
-Status: the format below is read and a converter (`frag.py`) writes files in it. **No converted prop has been tried in the game yet.** Until then the props of the ported map are part of the ground tiles and do not move.
+Status: the format below is read and a converter (`frag.py`) writes files in it. GTA VI's own props work in the map (last section); of GTA V's converted ones a few stand in the game and still have to be tested for bending and breaking.
 
 GTA VI keeps every prop that can be pushed, bent or broken in a *fragment*: file type `.zft`, resource version `0x62`, name ending in `.#ft` inside the archives. `find_frags.py` lists them (10,496 in the game's archive); `frag_show.py` prints what one is made of.
 
@@ -59,3 +59,20 @@ In the map types (`.ztyp`) a fragment has asset type **1** at `+0x84` (a drawabl
 ## In the game
 
 The first of GTA V's props made this way (barrel, round bin, road signs) load and stand in the game; pushing, bending and breaking still have to be tested. `one_prop.sh name x` loads a single one into the running game. From a hard disk a first load can take more than 5 s: wait long enough before calling it a failure.
+
+## GTA VI's own props in the map
+
+`make_props.py` puts GTA VI's fences, bins, dumpsters, barriers and litter in place of GTA V's (5,581 pieces). They are ordinary entities: flags `0x180090`, scale 1, no parent,
+LOD distance -1 (the model's own), the turn stored inverted.
+
+**An entity whose type is not loaded is dropped without a word.** The model may be in the archives, load by name, and even be created by a script: the map still needs its
+*type record*. For these props the records sit in type files that come with Leonida's maps, and with Leonida off nobody loads them: the game knew 3 of 64 models.
+`vi_types.py` collects the stock records (0xB8 bytes, asset type 1: they are fragments) and `make_vi_types.py` writes them into a type file of our own, unchanged except for
+the extensions (emptied) and the number of the copy (+0xA0, +0xA8). After that the game knew all models that have a record.
+
+`gmem.py` can ask the running game whether it knows a model (`Game().index(mm3_64(name))`): check this first when an entity does not appear.
+
+Tested by walking into them: chain link, wood fence, warning board and dumpster stop the player; a bin and light barriers fall over.
+No record was found for `prop_am_fence_barrier_metal_01a` .. `_01d`, `prop_am_barrier_warning_board_01a` and `_01c`.
+
+What did not matter: the list of names at `CMapData` +0x58. Its length is repeated at +0x18 and +0x1C in all 6,780 stock maps looked at, so keep the three equal if it is ever changed.

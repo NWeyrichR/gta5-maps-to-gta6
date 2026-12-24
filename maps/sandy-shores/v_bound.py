@@ -6,14 +6,18 @@ procedural (8), room (5), density (3), marks (16), colour (8): marks start at bi
 import sys,os,re,struct,zlib,math
 sys.path[:0]=['D:/VC2VI/pylib','D:/SANDY/tools']
 import numpy as np,area
-R='D:/SANDY/out/vb/';T=np.dtype([('v','<f4',(3,3)),('file','<u4'),('cf','<u4'),('mf','<u2'),('mat','u1'),('kind','u1')])
+R=os.environ.get('VB','D:/SANDY/out/vb/');T=np.dtype([('v','<f4',(3,3)),('file','<u4'),('cf','<u4'),('mf','<u2'),('mat','u1'),('kind','u1')])
 KIND={0x3C:(0x3C,0,0x07D33E40,0x20),0x3E:(0x3E,0,0x07F33E40,0x20),0x02:(2,0,0x00610000,0),0x80000:(0,0x800,0x03E00A00,0)}
+GONE=os.environ.get('VEG_OUT','1')!='0'   # plants that GTA VI's own replace (make_veg.py) bring their own collision
+import make_veg,make_props
+def rule(n):   # rocks of a list are not solid in the game: GTA V's collision stays under GTA VI's rock. Fences, bins ... (make_props.py, PROPS=1) are entities with their own physics
+    r=make_veg.rule(n); return bool(r and r[1] and r[0]!='rock' and not n.startswith('prop_rock')) or os.environ.get('PROPS')=='1' and make_props.gone(n)
 def split():
     os.makedirs(R+'split',exist_ok=True);maps={l.strip().split('.')[0] for l in open('D:/SANDY/extract/props/maps.txt') if l.strip()};first={m.split('_')[0] for m in maps};out={}
     for src in ('north','props'):
         f=f'D:/SANDY/extract/bounds/{src}.bin'
         if not os.path.exists(f): print('no',src);continue
-        N=[l.split()[0] for l in open(f+'.txt')];use=np.array([src=='props' or (not n.startswith('ma@') and re.sub(r'^hi@','',n).split('_')[0].split('.')[0] in first) for n in N]);d=np.memmap(f,dtype=T,mode='r');kept=0
+        N=[l.split()[0] for l in open(f+'.txt')];use=np.array([src=='props' and not (GONE and rule(re.sub(r'@.*','',n))) or src!='props' and (not n.startswith('ma@') and re.sub(r'^hi@','',n).split('_')[0].split('.')[0] in first) for n in N]);d=np.memmap(f,dtype=T,mode='r');kept=0
         for i in range(0,len(d),2000000):
             c=np.array(d[i:i+2000000]);c=c[use[c['file']]];v=c['v'].reshape(-1,3).astype('f8');t=np.clip((v[:,1]-area.R0)/(area.R1-area.R0),0,1);v[:,2]+=area.DZ*t*t*(3-2*t)-30;v[:,0]+=2400;v[:,1]+=150;c['v']=v.reshape(-1,3,3);kept+=len(c)
             m=c['v'].mean(1);a=np.floor((m[:,0]+800)/200).astype(int);b=np.floor((m[:,1]-9350)/200).astype(int);k=a*1000+(-b);o=np.argsort(k,kind='stable');k=k[o];c=c[o];cut=np.flatnonzero(np.diff(k))+1
@@ -27,6 +31,8 @@ def build(tile):
     from surfaces import SURF
     a,b=map(int,tile.split('_'));d=np.load(f'{R}split/{tile}.npy');q=np.round(d['v'],3);n=np.cross(q[:,1]-q[:,0],q[:,2]-q[:,0]);d,q=d[(n**2).sum(1)>1e-9],q[(n**2).sum(1)>1e-9]
     cf=d['cf']&0xFF;big=np.where(d['cf']&0x80000,0x80000,np.where((cf&0x3E)==2,2,np.where((cf&2)==0,np.where(cf&0x3C,0x3C,0x3E),0x3E)))
+    # grass, agave, weeds: GTA V gives them no kind at all (the type of the object decides there); without this they are walls. No piece of the ground has a leaf surface without a kind
+    from surfaces import V;leaf=np.array([any(k in x for k in ('BUSHES','LEAVES','TWIGS')) for x in V]+[False]*(256-len(V)));big=np.where(leaf[d['mat']]&((d['cf']&0x8003e)==0),0x80000,big)
     key=np.concatenate([q.reshape(len(q),9),big[:,None],d['mat'][:,None]],1);_,u=np.unique(key,axis=0,return_index=True);u.sort();dup=len(q)-len(u);d,q,big=d[u],q[u],big[u]
     S=np.array(SURF+[SURF[0]]*(256-len(SURF)),dtype='u8');mat=S[d['mat']]|(d['mf'].astype('u8')<<np.uint64(32));cap=max(9000,math.ceil(len(q)/9))
     def halves(t): c=q[t].mean(1);ax=int(np.ptp(c[:,0])<np.ptp(c[:,1]));o=t[np.argsort(c[:,ax],kind='stable')];return [o[:len(o)//2],o[len(o)//2:]]

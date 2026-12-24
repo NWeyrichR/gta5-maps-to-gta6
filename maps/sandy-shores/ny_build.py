@@ -8,7 +8,7 @@ Every material (diffuse, normal) becomes its own geometry with its own copy of t
 (diffusetex + diffusetex2 = colour, normal map), so there is no limit from the template's part count.
 The template (a stock VI prop) only lends its record layouts: geometry 0 of LOD 0 is cloned per part.
 """
-import math
+import math, re
 import os
 import struct
 import sys
@@ -31,6 +31,11 @@ blended = lambda key: BLEND and (key[2] == 2 or LAYER < key[2] < 10)
 in_order = lambda mats: sorted(mats, key=lambda k: ((9 if k[2] == 2 else k[2]), k))  # solid, cut out, ground layers, decals
 P_DIFFUSE, P_COLOUR, P_NORMAL, P_SPEC = 0xC8E8C282, 0x0DF47048, 0x1E77BF4C, 0xC6F46E79
 SKIP = ("water", "cable", "decal_normal_only", "decal_glue", "decal_spec_only")  # no picture of their own
+def VEG(name, _seen={}):   # GTA V plants that GTA VI's own replace (make_veg.py) are left out of the tiles; VEG_OUT=0 keeps them
+    if os.environ.get("VEG_OUT", "1") == "0": return False
+    if name not in _seen:
+        sys.path.append("D:/SANDY/tools"); import make_veg; import make_props; r = make_veg.rule(name); _seen[name] = bool(r and r[1]) or os.environ.get('PROPS') == '1' and make_props.gone(name)
+    return _seen[name]
 CUTOUT = ("trees", "decal", "alpha", "cutout", "grass", "fence")  # drawn with the alpha test (bucket 3)
 DECAL_LIFT = float(os.environ.get("DECAL_LIFT", 0.008))  # metres along the normal, so decals do not flicker against the ground
 CHUNK_MATS = 32  # materials per drawable: the 119-part centre tile drew only some of its parts
@@ -135,7 +140,7 @@ def read_tile(path, x0, y0, size, zbase=0.0):
             flush()
             block, mat = [], None
             on_road = bool(ROAD_MODEL.search(p[1].lower()))
-            open_door = DOOR.match(p[1].lower()) or FLAG.match(p[1].lower()) or PART and is_detail(p) != (PART == "detail")  # nothing here can swing: the shops' doors are left out, so that one can go in
+            open_door = DOOR.match(p[1].lower()) or VEG(p[1].lower()) or PART and is_detail(p) != (PART == "detail")  # nothing here can swing: the shops' doors are left out, so that one can go in
     flush()
     return {k: v for k, v in mats.items() if v[1]}, (cx, cy)
 
@@ -449,6 +454,31 @@ def split_parts(verts, tris):
     return parts
 
 
+# GTA VI's own beach sand in place of every sand of GTA V (SAND=0 keeps GTA V's). The tile only names the textures: the game takes them out of its own pools,
+# as its dunes nb_nrb_02_dune_01_d_* do. parameter -> (mm3_64 of the name, joaat of the name)
+SAND = re.compile(r'(cs_|ap_|og_|im_|hp_)?[a-z0-9_]*(dessand|bchsand|shoresand|shorewetsand|riverbedsand|uwsand|gullysand|dykesand|hp_sand_|rls_sand_|cs_sand_d|duneridge|beach_dune|desertgrnd01_002|sl_desscrub_05)')
+VI_SAND = {P_DIFFUSE: (0x681FFE9F59446CA6, 0xDFA95041), P_COLOUR: (0x681FFE9F59446CA6, 0xDFA95041), P_NORMAL: (0x7043D8D8773AD3E5, 0x1D6309AA), P_SPEC: (0x3D8C0AD1258A2829, 0xEBD8A562)}
+# GTA V's textures in the game's own pools (make_pool.py; the plugin serves them): the tile only names them. POOL=0: embedded as before
+def pool():
+    global _pool
+    if _pool is None:
+        f = Path(__file__).parent.parent / 'out/pool/names.txt'; _pool = {}
+        if os.environ.get('POOL', '1') != '0' and not DISTANT and os.environ.get('BAKE') != '1' and f.exists():
+            for l in open(f): q = l.split(); _pool[q[0]] = (int(q[2], 16), int(q[3], 16))
+    return _pool
+_pool = None
+def vi_sand(mats):
+    if os.environ.get('SAND') == '0': return mats
+    out = {}
+    for (dif, spec, cut), (vs, ts) in mats.items():
+        if spec.startswith('T:'):
+            *names, mask = spec[2:].split('|'); spec = 'T:' + '|'.join(['vi_sand,-' if SAND.match(n.split(',')[0]) else n for n in names] + [mask])
+        elif not cut and SAND.match(dif): dif, spec = 'vi_sand', '-'
+        a = out.setdefault((dif, spec, cut), ([], [])); o = len(a[0])
+        a[0].extend(vs); a[1].extend(tuple(i + o for i in t) for t in ts)
+    return out
+
+
 def main():
     tpl, exp, tx, ty, out = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
     size = float(sys.argv[sys.argv.index("--size") + 1]) if "--size" in sys.argv else 200.0
@@ -461,6 +491,7 @@ def main():
     if not mats:
         print("empty tile")
         return 1
+    mats = vi_sand(mats)
     ground = None
     if os.environ.get("BAKE") == "1":  # far tiles: the ground layers mixed in one picture (bake.py)
         import bake
@@ -660,11 +691,12 @@ def build(mats, tpl, exp, out, label):
     uses = defaultdict(list)
     for si, (dif, nrm, *_) in enumerate(mat_list):
         uses[exp / "tex" / f"{dif}.bin"] += [(si, P_DIFFUSE), (si, P_COLOUR)]
+        if dif == 'vi_sand': uses[exp / "tex/vi_sand.bin"] += [(si, P_NORMAL), (si, P_SPEC)]; continue
         nb = exp / "tex" / f"{nrm}.bin"
         uses[nb if nrm != "-" and nb.exists() else flat] += [(si, P_NORMAL)]
     spec = os.environ.get("SPEC_TEX", "")   # shine: a texture of one colour in extract/gtav/spec; without one the slot stays empty and the ground gleams
     if spec:
-        uses[Path(__file__).parent.parent / f"extract/gtav/spec/vc2vi_spec_{spec}.bin"] += [(si, P_SPEC) for si in range(len(mat_list))]
+        uses[Path(__file__).parent.parent / f"extract/gtav/spec/vc2vi_spec_{spec}.bin"] += [(si, P_SPEC) for si in range(len(mat_list)) if mat_list[si][0] != 'vi_sand']
     embed_shared(s, g, uses)
 
     s.extend(bytes((-len(s)) % 16))
@@ -799,11 +831,13 @@ def embed_shared(s, g, uses):
         bin_path = Path(bin_path)
         tdir = bin_path.parent
         name = bin_path.stem
-        w, h, levels, fmt, data = atlas.VIRT[name] if name in atlas.VIRT else load_texture(tdir, name, MAX_TEX)
-        tiled, mips = vitex.tiled_chain(data, w, h, fmt, levels)
+        stock = name == 'vi_sand' or name not in atlas.VIRT and pool().get(name.lower())
+        if not stock: w, h, levels, fmt, data = atlas.VIRT[name] if name in atlas.VIRT else load_texture(tdir, name, MAX_TEX)
+        if not stock: tiled, mips = vitex.tiled_chain(data, w, h, fmt, levels)
         uname = f"vc2vi_{v2vi.TEX_PREFIX}_{name.lower()}"
         h64, key = mm3.mm3_64(uname), joaat(uname)
         for si, ph in refs:
+            if stock: h64, key = VI_SAND[ph] if name == 'vi_sand' else stock
             sh = shaders[si]
             pt = P(sh + 0x20)
             for k in range(s[pt + 1]):
@@ -812,7 +846,9 @@ def embed_shared(s, g, uses):
                 if p2 == ph and slot >> 28 == 5:
                     r = P((slot & 0xFFFFFFF) + 0x30)
                     struct.pack_into("<Q", s, r + 8, h64)
+                    if stock: struct.pack_into("<Q", s, r, Q(r) | 1)  # bit 0: look in the game's pools; every stock reference has it, without it the surface stays grey
                     struct.pack_into("<I", s, (P(r) & ~3) + 4, key)  # the record {6, 0, key} may lie before or behind the reference; its pointer leads to it (+4)
+        if stock: continue
         g.extend(bytes((-len(g)) % 4096))
         data_off = len(g)
         g.extend(tiled)
