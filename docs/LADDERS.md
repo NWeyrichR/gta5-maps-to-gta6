@@ -21,7 +21,7 @@ An archetype points to its list of extensions at +0x90 (offset << 20 | number of
 - `cwx ladders` writes GTA V's ladders (191 in the area), `make_ladders.py` puts them into type files for the tiles they belong to (117 on 35 tiles), `find_ladders.py` finds stock examples.
 - For tests: `TASK::TASK_CLIMB_LADDER "h,b->"` and `PED::_IS_PED_CLIMBING_LADDER "h->b"`.
 
-Sloping stairs need nothing of the kind: GTA V marks the stairs in its collision, and the mark is copied (see [Static collision](STATIC-COLLISION.md)). Not looked at in the game yet.
+Sloping stairs need nothing of the kind: GTA V marks the stairs in its collision, and the mark is copied (see [Static collision](STATIC-COLLISION.md)). One flight was tried in the game, see below.
 
 ## Diagonal stairs: test in the game
 
