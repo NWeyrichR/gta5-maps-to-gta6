@@ -4,7 +4,7 @@ seen=set()
 for k in ('all','far'):
     for l in open(f'D:/SANDY/extract/{k}/tex/textures.txt'):
         q=l.split()
-        if max(int(q[1]),int(q[2]))>32 or q[4] not in('71','77'): continue
+        if 'neon' in q[0].lower() or max(int(q[1]),int(q[2]))>32 or q[4] not in('71','77'): continue
         p=f'D:/SANDY/extract/{k}/tex/{q[0]}.bin'
         with open(p,'rb') as f: d=bytearray(f.read())
         b=8 if q[4]=='71' else 16;o=b-8;hit=0;n=len(d)//b

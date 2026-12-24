@@ -1,20 +1,23 @@
-"""pick_maps.py: out/region_all.txt (cwx region) -> out/maps_all.txt, the maps of the single player world. Left out: GTA Online's replacements and additions, and maps a script switches on, except those the present map already uses (their normal state)."""
-import re, collections
-ONLINE = set('hei lr xm xm3 apa gr m23 m24 m25 m26 p26 ch sf xs ba bkr ex imp sm vw h4 tr sum reh mp hw1mp'.split())
-R = {}
+"""pick_maps.py: out/region_all.txt (cwx region) -> extract/maps/<district>.txt, the maps of the single player world by district.
+Taken: every map that the original archives (x64a..x64w.rpf) hold. GTA Online's additions are only in its own packs; names are no help ("sm" is Santa Monica AND Smuggler's Run).
+Left out: maps a script switches on (flag 1), except those the present map already uses, and the prologue. They are listed in out/maps_script.txt with their district."""
+import re, os, collections
+R = collections.defaultdict(list)
 for l in open('D:/GTAV/out/region_all.txt', encoding='utf-8'):
-    m = re.search(r'^(\S+) (.*) flags (\d+) content (\d+) parent (\S+) n (\d+) grass (\d+) cars (\d+)(.*)', l)
-    if m: R.setdefault(m[1], []).append(m.groups()[1:])
+    m = re.search(r'^(\S+) (.*) flags (\d+) content (\d+) parent (\S+) n (\d+)', l)
+    if m: R[m[1]].append(m.groups()[1:])
 old = set()
 for k in range(9): old |= {x.strip() for x in open(f'D:/SANDY/extract/maps{k}.txt') if x.strip()}
-fam = lambda n: n.split('.')[0].split('_')[0]
-take, script, left = [], [], collections.Counter()
+D, script, online = collections.defaultdict(list), [], 0
 for n, v in sorted(R.items()):
-    if n in old: take.append(n)
-    elif fam(n) in ONLINE: left[fam(n)] += 1
-    elif int(v[0][1]) & 1: script.append(n)
-    else: take.append(n)
-open('D:/GTAV/out/maps_all.txt', 'w', newline='\n').write('\n'.join(take) + '\n'); open('D:/GTAV/out/maps_script.txt', 'w', newline='\n').write('\n'.join(script) + '\n')
-print(len(R), 'maps, taken', len(take), 'entities', sum(int(R[n][0][4]) for n in take), 'left out', sum(left.values()), 'switched by scripts', len(script), 'old ones missing', len(old - set(R)))
-print('families taken', dict(collections.Counter(map(fam, take)).most_common(70)))
-print('scripts', ' '.join(script))
+    b = [x for x in v if re.match(r'x64\w\.rpf', x[0])]
+    if not b and n not in old: online += 1; continue
+    p = (b or v)[0]; q = re.search(r'gta5\\([^\\]+)\\([^\\]+)', p[0]); d = q[2].replace('.rpf', '') if q and q[1] != 'interiors' else 'interiors' if q else 'other'
+    if q and q[1] == '_prologue': continue
+    if int(p[1]) & 1 and n not in old: script.append((d, n)); continue
+    D[d].append((n, int(p[4])))
+os.makedirs('D:/GTAV/extract/maps', exist_ok=True)
+for d, v in sorted(D.items()):
+    open(f'D:/GTAV/extract/maps/{d}.txt', 'w', newline='\n').write('\n'.join(n for n, _ in v) + '\n'); print(f'{d:16} {len(v):5} maps {sum(k for _, k in v):7} entities', sum(n in old for n, _ in v), 'in the present map')
+open('D:/GTAV/out/maps_script.txt', 'w', newline='\n').write('\n'.join(' '.join(x) for x in sorted(script)) + '\n')
+print('total', sum(map(len, D.values())), 'maps', sum(k for v in D.values() for _, k in v), 'entities; Online', online, 'switched by scripts', len(script), 'present ones missing', len(old - {n for v in D.values() for n, _ in v}))
