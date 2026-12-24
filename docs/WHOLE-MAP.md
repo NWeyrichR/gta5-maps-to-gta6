@@ -165,3 +165,12 @@ Measured at the same spot: before, no visible model of ours had bit 43 and every
 The tools: `tex_items.py`, `tex_mats.py`, `tex_trace.py`, `tex_wish.py`, `wish_files.py`, `record_files.py`, `visible.py`, `stock_types.py`, `stock_fields.py`, `find_bytes.py`, `refs.py`. With `vc2vi_debug.txt` the plugin writes who makes items (`0x2EAEB0`), new materials (`0x52F42A0`), wishes (`0x254250`) and records per entity (`0x62B9E0`).
 
 **Open:** the ground ends where the neighbouring districts begin.
+
+### Adding a district next to a finished one
+
+The export cuts its area by tiles of 200 m, not by district, so a tile on the border holds pieces of both. The second area is exported **with the same box** and only its own maps; its parts are then read together with the first ones.
+
+1. `area_lists.py <area> <parts> <box> <districts>`, then `export_area.sh <area> <parts>`. Little Seoul and Rockford Hills (238 maps, 26,767 entities) took 7 minutes in three parts.
+2. Name of the area behind the others in `out/areas.txt`, then `city_parts.sh`: all parts appear as `extract/city0`, `city1` ... and `AREA=city` reads them as one area.
+3. `add_textures.sh <area>`: only new names are added. The key of a texture in the pools comes from its name, so finished tiles keep working after the pools are made again.
+4. Build only the tiles the new area touches: here 48 new ones and 14 on the border.
