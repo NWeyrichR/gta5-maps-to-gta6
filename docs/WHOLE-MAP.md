@@ -254,3 +254,47 @@ A few more, five to seven near 1768 -250, are real vehicles of the story's scrip
 One of two starts ended with an `int3` at `0x968724`. The streamer for loose files (object behind `0x7BC7FC0`) has a table for its open files: number of slots at `+0x18` (400), pointer at `+0x20`, 0x18 bytes per slot, first word -1 = free. `0x9686D0` looks for a free slot and stops the game when there is none. The game has few loose files of its own; all of our map is made of them.
 
 Every user found takes size and place from the object, under the lock at `0x7BC7FA0`. The plugin therefore puts a table with 4,096 slots in its place (`more_files` in `lib.rs`). `raw_slots.py` counts the slots in use; the most seen in short samples during one start was 220, so the full table itself was not observed, only the stop it leads to. One start with the new table went through.
+
+## The hills, parts two and three (25 December 2026)
+
+`cityhills_02` with the Chumash pier, then `cityhills_03`: 852 tiles, 5,573 files, 8.8 GB, 941 collision files, 158 roads (241 km). Built one after the other by `tools/hills.sh` without a stop.
+
+### The game stops at 32,768 objects in one map file
+
+With both parts in, the game stopped while loading: write to address 0 at `0x5235FD7`. The map up to the first hills had started well.
+
+When a map file loads, `0x5235D30` sorts all its objects **and** instance lists into five lists. The memory for them comes from a block that is shared by all five. When a list does not fit, its pointer stays 0 and the function still writes through it. At the stop it was at number 24,044 of 39,011: the first plant list, just after the 24,043 objects.
+
+| Map | Objects + plant lists | Bytes for the lists | Starts |
+|---|---|---|---|
+| hills, part one | 20,723 + 8,460 | 233,464 | yes |
+| hills, part three | 24,044 + 14,967 | 312,088 | no |
+
+The numbers fit a block of 256 KB, 32,768 entries. The size itself was not read from the game.
+
+**The way the game does it: many small files.** GTA VI ships about 131,000 map files (`map_scan.py`), so the ported map now has one chain (near, far, coarse) per square of 1600 m.
+
+- `map_family.py` reads the parent of every stock map, `map_chains.py` finds the chains that only load on request, `chain_test.py` keeps those with the same layout as the one used so far: 96. The whole of GTA V needs about 50.
+- `find_names.sh` finds a file name for each key (three per chain, about half a minute each).
+- `gen_map.py` spreads everything over the regions and writes `vc2vi_maps.txt`: which file lies where. The plugin reads it and gives each file its own box and reach. Without that list it works as before, with one chain.
+- The simple tiles and the blocks of all regions stay loaded. Full tiles, small things and plants load only within 800 m of their region.
+- What has no simple version moved from the near to the far file. Otherwise it would vanish with its region.
+- The stock object that stays as entity 0 is put 300 m below the ground.
+
+The fullest file now holds 7,824 entries.
+
+**The packages have to be there.** With `vc2vi_level.txt` most of Leonida's packages are left out, and the stock maps inside them are gone too: of 131,000 only 4,596 were left, and 11 of the 96 chains. The first start with regions therefore showed nothing but the sea. 19 `*_metadata.rpf` packages (lists only, no models) are now kept with `!` lines. `chain_packages2.py` names them: the upper 16 bits of a map's handle are the number of its archive, and the numbers follow the order of the `.rpf` files the game asks for (shift 83 here). `chains_live.py` lists the chains a running game knows. The plugin no longer waits for every file; a missing one is a hole and is counted in the log.
+
+Seen in the game: hills, Chumash pier, beach and centre, 65 to 125 FPS.
+
+### Ground in hard triangles on high hills
+
+At 245 m the ground showed one texture per triangle, at 20 m it was right. That is the simple version seen from close by. The game measures the distance to a piece from its origin, height included, and the origins were all at 73 m, so the full version (270 m) never came up on a high hill. The north had `bases.txt` for this, the city had an empty one. `make_bases.py` makes it from the collision. Tiles whose base changes have to be built again: 166 in the hills. Not done yet.
+
+### Traffic script out of memory
+
+`Luau VM memory budget exceeded (16384 KiB)` with 158 roads. `max_memory_bytes = 33554432` under `[luau]` in `vise.ini` is the highest value VISE allows.
+
+### Leonida's parked cars over the sea
+
+Near the pier they stood in the air. The box of `SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA` began at x -800, and the switches came on only 30 s after entering. Now the box covers the whole map and they are on from the first tick. After that no picture was taken in the direction of the sea.

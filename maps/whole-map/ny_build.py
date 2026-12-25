@@ -74,7 +74,22 @@ def lines_of(path):
     import glob
     for f in sorted(glob.glob(str(path))) if any(c in str(path) for c in "?*") else [path]:
         with open(f, buffering=1 << 22) as h:
-            yield from h
+            mark = os.path.join(os.path.dirname(os.path.dirname(f)), "ramp.txt")
+            yield from raised(h, *open(mark).read().split()) if os.path.exists(mark) else h
+
+
+def raised(lines, low, y0, y1, dz, skip):
+    """A part that was exported lower, with a ramp (the first map of the north; ramp.txt: "28-(-2) 5300 5950 30 <list of maps to leave out>"):
+    every point back to GTA V's own height. The ramp is a smooth step of y (GTA V), so it can be undone exactly."""
+    low, y0, y1, dz = float(low), float(y0), float(y1), float(dz); out = set(open(skip).read().split()); keep = True
+    for l in lines:
+        if l[0] == "e":
+            keep = l.split()[-1] not in out
+        elif l[0] == "v" and keep:
+            _, x, y, z, rest = l.split(" ", 4); t = min(1.0, max(0.0, (float(y) + 9200 - y0) / (y1 - y0)))
+            l = f"v {x} {y} {float(z) + low - dz * t * t * (3 - 2 * t):.4f} {rest}"
+        if keep:
+            yield l
 
 
 def read_tile(path, x0, y0, size, zbase=0.0):

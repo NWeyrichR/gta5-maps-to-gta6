@@ -430,6 +430,33 @@ fn place() -> &'static Where {
     W.get_or_init(|| read_where(&std::fs::read_to_string(here().join("vc2vi_where.txt")).unwrap_or_default()))
 }
 const SCENERY_HALF: [i16; 3] = [9000, 9000, 6000]; // half size of the box the camera must be in
+// A map of more than one region has a chain of files per region. plugins/vc2vi_maps.txt (tools/gen_map.py), one line per file:
+// "map NAME64" (always loaded, like the three above) or "map NAME64 x y z hx hy hz reach" (only while the camera is in that box).
+// Without the file: the three names above.
+#[derive(Clone, PartialEq, Debug)]
+struct MapFile { name: u64, centre: [f32; 3], half: [i16; 3], reach: f32 }
+fn read_maps(text: &str, w: &Where) -> Vec<MapFile> {
+    let whole = |name| MapFile { name, centre: w.centre, half: SCENERY_HALF, reach: w.reach };
+    let mut all = Vec::new();
+    for l in text.lines() {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        if words.first() != Some(&"map") {
+            continue;
+        }
+        let Some(name) = words.get(1).and_then(|n| u64::from_str_radix(n, 16).ok()) else { continue };
+        let v: Vec<f32> = words[2..].iter().map_while(|q| q.parse().ok()).filter(|q: &f32| q.is_finite()).collect();
+        match v.as_slice() {
+            [] => all.push(whole(name)),
+            [x, y, z, a, b, c, r] if *r > 0.0 => all.push(MapFile { name, centre: [*x, *y, *z], half: [*a, *b, *c].map(|h| h.clamp(1.0, 32000.0) as i16), reach: *r }),
+            _ => {}
+        }
+    }
+    if all.is_empty() { SCENERY.map(whole).to_vec() } else { all }
+}
+fn map_files() -> &'static Vec<MapFile> {
+    static M: std::sync::OnceLock<Vec<MapFile>> = std::sync::OnceLock::new();
+    M.get_or_init(|| read_maps(&std::fs::read_to_string(here().join("vc2vi_maps.txt")).unwrap_or_default(), place()))
+}
 const ON_REQUEST_COLUMN: usize = 0x18; // boxes: one u16 per map, 0x80 = left out of the search by distance
 const ON_REQUEST: u32 = 0x100; // record +0x24: the map only loads when a script asks; without it, by distance like most others
 const LIGHT_AREA: [[f32; 2]; 3] = [[-8824.0, 5600.0], [-8354.0, 7800.0], [-60.0, 860.0]]; // stock lamps and the ported maps, up to Paleto Bay
@@ -469,24 +496,26 @@ fn apply_light_boxes(base: usize) -> usize {
     LIGHT_SLOTS.iter().filter(|s| s.load(Relaxed) != usize::MAX && one(s.load(Relaxed), LIGHT_BOX).is_some()).count()
 }
 
-fn find_scenery(base: usize) -> Option<[usize; 3]> {
+fn find_scenery(base: usize) -> Option<Vec<usize>> {
     let store = base + MAP_STORE;
     let count = get::<u32>(store + SLOT_COUNT)? as usize;
     let entries = ptr(store + ENTRIES)?;
     if !(1000..400_000).contains(&count) || !readable(entries, 0x30 * count) {
         return None;
     }
-    let mut found = [usize::MAX; 3];
+    let maps = map_files();
+    let mut found = vec![usize::MAX; maps.len()];
     for slot in 0..count {
         let name = unsafe { ((entries + 0x30 * slot + 0x18) as *const u64).read_unaligned() };
-        if let Some(k) = SCENERY.iter().position(|n| *n == name) {
+        if let Some(k) = maps.iter().position(|m| m.name == name) {
             found[k] = slot;
         }
         if let Some(k) = LIGHTS.iter().position(|n| *n == name) {
             LIGHT_SLOTS[k].store(slot, Relaxed);
         }
     }
-    found.iter().all(|s| *s != usize::MAX).then_some(found)
+    // Without the first there is nothing of ours. Another one missing (its package was left out of the level) leaves a hole, not an empty world.
+    (found.first().is_some_and(|s| *s != usize::MAX)).then_some(found)
 }
 
 /// Is this map one of ours: does it come from a loose file?
@@ -498,13 +527,13 @@ fn loose(base: usize, slot: usize) -> Option<bool> {
 
 const HAS_LISTS: u16 = 0x400;
 /// The store keeps the box and distance of the stock file: gives our maps theirs. Only while the map comes from a loose file.
-fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
-    let one = |slot: usize| -> Option<()> {
+fn apply_scenery(base: usize, slots: &[usize]) -> usize {
+    let one = |slot: usize, m: &MapFile| -> Option<()> {
         let store = base + MAP_STORE;
         if !loose(base, slot)? {
             return None;
         }
-        let new = [0, SCENERY_HALF[0], 0, SCENERY_HALF[1], 0, SCENERY_HALF[2]];
+        let new = [0, m.half[0], 0, m.half[1], 0, m.half[2]];
         let at = ptr(store + 0xC8 + 0x40)? + 12 * slot;
         let reach = ptr(store + 0xC8 + 0x80)? + 4 * slot; // squared
         let flags = ptr(store + ENTRIES)? + 0x30 * slot + 0x24;
@@ -516,7 +545,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         for k in 0..3 {
             centre[k] = ptr(store + 0xC8 + 0x50 + 0x10 * k)? + 4 * slot;
         }
-        let want = place().reach * place().reach;
+        let want = m.reach * m.reach;
         let f = get::<u32>(flags)?;
         if get::<[i16; 6]>(at)? == new && get::<f32>(reach)? == want && f & ON_REQUEST == 0 && mark & 0x80 == 0 && has & HAS_LISTS != 0 {
             return None;
@@ -526,7 +555,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         }
         unsafe {
             for k in 0..3 {
-                (centre[k] as *mut f32).write_unaligned(place().centre[k]);
+                (centre[k] as *mut f32).write_unaligned(m.centre[k]);
             }
             (at as *mut [i16; 6]).write_unaligned(new);
             (reach as *mut f32).write_unaligned(want);
@@ -536,7 +565,7 @@ fn apply_scenery(base: usize, slots: &[usize; 3]) -> usize {
         }
         Some(())
     };
-    slots.iter().filter(|s| one(**s).is_some()).count()
+    slots.iter().zip(map_files()).filter(|(s, m)| **s != usize::MAX && one(**s, m).is_some()).count()
 }
 
 // ---- water ----
@@ -719,7 +748,7 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Result<usize, u3
 // the city nothing changes; only pieces several kilometres away go.
 const CULL: bool = true;
 const SLOT_COUNT: usize = 0x9C; // store: number of map files
-fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
+fn apply_cull(base: usize, ours: &[usize]) -> usize {
     let store = base + MAP_STORE;
     let ported = place().ported;
     let Some(count) = get::<u32>(store + SLOT_COUNT).map(|n| n as usize).filter(|n| *n > 1000 && *n < 400_000) else { return 0 };
@@ -745,7 +774,7 @@ fn apply_cull(base: usize, ours: &[usize; 3]) -> usize {
 // When the player leaves, all get their stock reach back. Changes memory only.
 const ON_OUR_MAP: u32 = 0x5C2B_1001; // sent every half second
 static HERE_AT: AtomicU64 = AtomicU64::new(0);
-fn alone(base: usize, ours: &[usize; 3], kept: &mut Vec<(usize, f32)>) -> i64 {
+fn alone(base: usize, ours: &[usize], kept: &mut Vec<(usize, f32)>) -> i64 {
     let at = HERE_AT.load(Relaxed);
     let want = at != 0 && unsafe { GetTickCount64() }.saturating_sub(at) < 10_000;
     let store = base + MAP_STORE;
@@ -905,6 +934,31 @@ unsafe fn lead(base: usize, rva: usize, first: &[u8], to: usize, way_on: &Atomic
     VirtualProtect(at, 8, old, &mut old);
     FlushInstructionCache(-1, at, 8);
     Ok(())
+}
+
+// ---- BIG MAPS ----
+// When a map has loaded, the game sorts its entities into six lists by kind (0x5235D30: scene, entities, count, jobs, arena {next, left}) and adds each list to a tree of the scene (+0x40..+0x68).
+// The arena is 256 KB for the whole map: 32,768 entities and plant lists together. When it is full the list has no place, and the first entity written to it stops the game (0x5235FD7).
+// A map that needs more gets memory of its own. The jobs that fill the trees read it later, so it is not given back; the big map loads once.
+const SORT: (usize, &[u8]) = (0x523_5D30, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55]);
+static SORT_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn sort_map(scene: usize, list: usize, count: u32, jobs: usize, arena: usize) {
+    let go: extern "system" fn(usize, usize, u32, usize, usize) = std::mem::transmute(SORT_ON.load(Relaxed));
+    let need = 8 * count as usize + 64;
+    let left = get::<usize>(arena + 8).unwrap_or(usize::MAX);
+    if need <= left {
+        return go(scene, list, count, jobs, arena);
+    }
+    let size = (need + 0xFFFF) & !0xFFFF;
+    let room = VirtualAlloc(0, size, 0x3000, 4);
+    let mut own = [room, size];
+    let trees = |_: ()| (0..6).map(|k| {
+        let t = ptr(scene + 0x40 + 8 * k).unwrap_or(0);
+        format!("{}/{}{}", get::<u16>(t + 0x4C).unwrap_or(0), get::<u16>(t + 0x2A).unwrap_or(0), if get::<u8>(t + 0x28).unwrap_or(0) & 1 != 0 { "" } else { "g" })
+    }).collect::<Vec<_>>().join(" ");
+    let before = trees(());
+    go(scene, list, count, jobs, if room != 0 { own.as_mut_ptr() as usize } else { arena });
+    log(&here(), &format!("big map: {count} entities, the game has room for {} more; {} KB of its own; trees {before} -> {}", left / 8, size >> 10, trees(())));
 }
 
 // ---- NO DEADLY BORDER ----
@@ -1583,6 +1637,10 @@ fn run() {
     }
     let here_too = dir.clone();
     std::thread::spawn(move || more_files(base, &here_too));
+    match unsafe { lead(base, SORT.0, SORT.1, sort_map as *const () as usize, &SORT_ON) } {
+        Ok(()) => log(&dir, "maps may have more than 32768 entities"),
+        Err(e) => log(&dir, &format!("a map may have 32768 entities at most: {e}")),
+    }
     LISTED_AT.store(base, Relaxed);
     match unsafe { lead(base, LISTED.0, LISTED.1, listed as *const () as usize, &LISTED_ON) } {
         Ok(()) => log(&dir, "loose models are known to have textures"),
@@ -1644,8 +1702,8 @@ fn run() {
         // without its text.
         if scenery.is_none() {
             scenery = find_scenery(base);
-            if let Some(s) = scenery {
-                log(&dir, &format!("our scenery is in slots {s:?}, the lamps in {} and {}", LIGHT_SLOTS[0].load(Relaxed), LIGHT_SLOTS[1].load(Relaxed)));
+            if let Some(s) = &scenery {
+                log(&dir, &format!("our scenery is {} map file(s), {} of them not in the game, the first in slot {}, the lamps in {} and {}", s.len(), s.iter().filter(|q| **q == usize::MAX).count(), s[0], LIGHT_SLOTS[0].load(Relaxed), LIGHT_SLOTS[1].load(Relaxed)));
             }
         }
         for _ in 0..20 {

@@ -1,0 +1,28 @@
+# packages of the level that are left out (! keeps one)
+levels/americas/map/terrain/
+levels/americas/map/environment/island_01/
+!fh_shl_metadata.rpf
+# Leonida's roads, places for people, parked cars and spawners
+levels/americas/scenario/scenarioregions.rpf
+levels/americas/scenarios/regions/
+levels/americas/ai/popzonespawnerinfo
+levels/americas/ai/shapespawnerinfo
+# lists only (no models): their unused map files give ours a place, one chain per region of the ported map
+!dn_metadata.rpf
+!ky_metadata.rpf
+!ds_metadata.rpf
+!lo_int1_metadata.rpf
+!tw2_metadata.rpf
+!nb_tpk_metadata.rpf
+!lo_dhl_metadata.rpf
+!lo_shc_metadata.rpf
+!ma_mar_metadata.rpf
+!tr_mari_metadata.rpf
+!tw3_metadata.rpf
+!lo_fts_metadata.rpf
+!nb_lel_metadata.rpf
+!nb_rnf_metadata.rpf
+!ap_metadata.rpf
+!lo_afm_metadata.rpf
+!tr_psb_metadata.rpf
+!tw7_metadata.rpf
