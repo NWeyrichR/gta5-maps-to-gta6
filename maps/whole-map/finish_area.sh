@@ -4,8 +4,9 @@ set -o pipefail; cd /d/GTAV || exit 1; T=$(date +%s); AR=$(cat out/areas.txt); s
 tasklist | grep -qi "^vodka.exe" && stop game is open; grep -q "^check 0" out/build_area.log || stop tiles not checked
 if [ "${FROM:-}" != lamps ]; then   # FROM=lamps: collision and far versions are done
 # collision
-PROPS=1 python tools/v_bound.py split 2>&1 | tail -2 | cut -c1-200
-ls out/vb/split | sed 's/.npy//' | PROPS=1 xargs -P 4 -n 6 nice -n 10 python tools/v_bound.py build > out/vb.log 2>&1; n=$(grep -ciE 'error|traceback' out/vb.log); echo "COLLISION $(ls out/vb/zbn | wc -l) of $(ls out/vb/split | wc -l) errors $n $(date +%T)"; [ $n = 0 ] || stop collision
+[ "${FROM:-}" = vb ] || PROPS=1 python tools/v_bound.py split 2>&1 | tail -2 | cut -c1-200
+# FROM=vb: the split is done already (it takes the most memory of all steps)
+ls out/vb/split | sed 's/.npy//' | PROPS=1 xargs -P ${JOBS:-4} -n 6 nice -n 10 python tools/v_bound.py build > out/vb.log 2>&1; n=$(grep -ciE 'error|traceback' out/vb.log); echo "COLLISION $(ls out/vb/zbn | wc -l) of $(ls out/vb/split | wc -l) errors $n $(date +%T)"; [ $n = 0 ] || stop collision
 # far textures: names that were there stay as they are
 cp extract/far/tex/textures.txt out/far_tex_before.txt; python - $AR <<'P' > out/cut_far.txt || stop far textures
 import os,sys
@@ -24,7 +25,7 @@ P
 echo "new far cut-outs $(wc -l < out/cut_far.txt)"; tr -d '\r' < out/cut_far.txt | xargs -r -P 4 -n 6 nice -n 10 python tools/fix_alpha.py > out/alpha_far.txt 2>&1; [ $(grep -c Error out/alpha_far.txt) = 0 ] || stop far cut-outs
 # far versions
 mkdir -p out/old_far_$T; mv out/far/* out/old_far_$T/; mkdir -p out/far/zdr out/far/logs
-nice -n 10 python tools/make_far.py $AR || stop make_far; JOBS=4 bash tools/build_far.sh | tee out/far_build.log; if grep -q FAIL out/far_build.log; then grep FAIL out/far_build.log | awk '{print $2}' > out/far_again.txt; echo "once more: $(wc -l < out/far_again.txt)"; ONLY=out/far_again.txt JOBS=1 bash tools/build_far.sh | tee out/far_build.log; fi; grep -q FAIL out/far_build.log && stop far models
+nice -n 10 python tools/make_far.py $AR || stop make_far; JOBS=${JOBS:-4} bash tools/build_far.sh | tee out/far_build.log; if grep -q FAIL out/far_build.log; then grep FAIL out/far_build.log | awk '{print $2}' > out/far_again.txt; echo "once more: $(wc -l < out/far_again.txt)"; ONLY=out/far_again.txt JOBS=1 bash tools/build_far.sh | tee out/far_build.log; fi; grep -q FAIL out/far_build.log && stop far models
 python tools/check_end.py out/far/zdr > out/check_far.txt 2>&1 || stop far check
 fi
 # lamps, roads, people

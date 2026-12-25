@@ -8,6 +8,6 @@ say textures; grep -q "POOL DONE" out/tex_$A.log 2>/dev/null || bash tools/add_t
 say data; grep -q "DATA DONE" out/data_$A.log 2>/dev/null || { cp out/tex_$A.log out/tex.log; bash tools/area_data.sh 2>&1 | tee out/data_$A.log; }; grep -q "DATA DONE" out/data_$A.log && ! grep -qE "exit [1-9]" out/data_$A.log || stop data
 say tiles; ls extract/$A[0-9]/tiles | grep txt | sed 's/.txt//;s/_/ /' | sort -u > out/redo.txt; [ -s out/redo.txt ] || stop no tiles; [ -e out/ny/tiles_core_before_$A.txt ] || cp out/ny/tiles_core.txt out/ny/tiles_core_before_$A.txt
 cat out/redo.txt out/ny/tiles_core_before_$A.txt | tr -d '\r' | sort -u | sort -n > out/ny/tiles_core.txt; echo "tiles to build $(wc -l < out/redo.txt), in all $(wc -l < out/ny/tiles_core.txt)"
-[ -e out/redo ] && mv out/redo out/old_redo_dir_$(date +%s); (AREA=city JOBS=4 bash tools/remaster.sh out/redo.txt out/redo; python tools/check_end.py out/redo/tiles out/redo/detail | tail -4 | cut -c1-200; echo "check ${PIPESTATUS[0]}") 2>&1 | tee out/build_area.log
+[ -e out/redo ] && mv out/redo out/old_redo_dir_$(date +%s); (AREA=city JOBS=${JOBS:-4} bash tools/remaster.sh out/redo.txt out/redo; python tools/check_end.py out/redo/tiles out/redo/detail | tail -4 | cut -c1-200; echo "check ${PIPESTATUS[0]}") 2>&1 | tee out/build_area.log
 grep -q "^check 0" out/build_area.log && ! grep -q FAIL out/build_area.log || stop tiles
 say finish; bash tools/finish_area.sh

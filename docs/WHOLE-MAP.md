@@ -232,3 +232,11 @@ A few more, five to seven near 1768 -250, are real vehicles of the story's scrip
 `area_lists.py south 5 1,-65,24,-42 airport_01,port_01`, then `BOX=-3000,-3650,1500,1050 whole_area.sh south 5`: 179 maps, 68 minutes without a stop, no model missing. The map is now 318 tiles, 2,414 files, 3.7 GB, 393 collision files, 61 road regions with 25,851 nodes. One collision tile, 20_-48, is left out on purpose: it holds only the sheet of water of a canal. Pictures from runway, terminal, container port and oil port are complete; the longest standstill after entering was 0.9 s.
 
 **The traffic stopped dead.** On the bridge near 2690 -2500 cars stood in the lane for good. The traffic script had been stopped by VISE: `Luau execution budget exceeded`, a callback may take 120,000 steps. Every 600 ticks a report for the log looked up the place of every car on its road, three times each, all in one tick. With the longer roads of the south that was too much. The report now handles one car per tick. When cars stand still, look for `on_tick handler stopped` in `vise.log` first.
+
+## Hollywood, industrial area and San Pedro (24 December 2026)
+
+`area_lists.py east 7 1,-65,27,-40 hollywood_01,indust_01,indust_02,sanpedro_01`, then `BOX=-3000,-3650,2200,1200 whole_area.sh east 7`: 466 maps. The map is now 376 tiles, 3,065 files, 5.0 GB, 442 collision files, 156 roads (179 km), 1,849 ladders. One model is missing, `des_smash2`; not looked into yet. Pictures from all three districts are complete.
+
+**Memory.** With 16 GB the chain was stopped twice for low memory. `JOBS=2` in front of `whole_area.sh` or `finish_area.sh` halves the workers. The second stop came just after `v_bound.py split`, which loads the collision of all areas at once and is the likely cause (not measured); `FROM=vb finish_area.sh` goes on after it. It has to be split by region before the map grows further.
+
+**No cars at all** after the traffic script was reloaded many times in one session (`car: gave up at step car`). After a fresh start 11 cars drove in the same street. Test script changes with a restart, not with a series of reloads.
