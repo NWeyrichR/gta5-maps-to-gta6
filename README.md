@@ -12,6 +12,7 @@ It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 |---|---|
 | North Yankton | works, as an island at sea; details below |
 | [Sandy Shores and the Alamo Sea](docs/SANDY-SHORES.md) | works: town, lake, Grapeseed, Mount Chiliad and Paleto Bay as [the game's own map files](docs/NATIVE-MAP.md), lights, traffic, pause map, challenges |
+| [Los Santos](docs/WHOLE-MAP.md) | in progress: the city itself is in (beach, west, centre, airport, port, Hollywood, industrial area, San Pedro); hills, the rest of the country and joining it with the north are still to come |
 
 The guides in `docs` use North Yankton as the worked example.
 

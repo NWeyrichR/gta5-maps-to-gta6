@@ -19,7 +19,10 @@ def interiors():   # name -> [(place, turn matrix)], from interiors.py
     return I
 def split():
     I=interiors()
-    os.makedirs(R+'split',exist_ok=True);maps={l.strip().split('.')[0] for l in open('D:/GTAV/extract/props/maps.txt') if l.strip()};first={m.split('_')[0] for m in maps};out={}
+    W=os.environ.get('SPLIT',R+'split')+'/';raw=R+'split_raw/';os.makedirs(W,exist_ok=True);os.makedirs(raw,exist_ok=True)   # the parts wait on the disk: all of a city at once does not fit in the memory
+    for n in os.listdir(raw):
+        if n.endswith('.raw'): os.remove(raw+n)
+    maps={l.strip().split('.')[0] for l in open('D:/GTAV/extract/props/maps.txt') if l.strip()};first={m.split('_')[0] for m in maps};out=set()
     for src in ('north','props'):
         f=f'D:/GTAV/extract/bounds/{src}.bin'
         if not os.path.exists(f): print('no',src);continue
@@ -37,9 +40,11 @@ def split():
             c=np.concatenate(more);v=c['v'].reshape(-1,3).astype('f8');t=np.clip((v[:,1]-area.R0)/(area.R1-area.R0),0,1);v[:,2]+=area.DZ*t*t*(3-2*t)-area.DROP;v[:,0]+=2400;v[:,1]+=150;c['v']=v.reshape(-1,3,3);kept+=len(c)
             m=c['v'].mean(1);a=np.floor((m[:,0]+800)/200).astype(int);b=np.floor((m[:,1]-9350)/200).astype(int);k=a*1000+(-b);o=np.argsort(k,kind='stable');k=k[o];c=c[o];cut=np.flatnonzero(np.diff(k))+1
             for ks,part in zip(np.split(k,cut),np.split(c,cut)):
-                if len(ks): out.setdefault((int(ks[0])//1000,-(int(ks[0])%1000)),[]).append(part)
+                if len(ks):
+                    q=(int(ks[0])//1000,-(int(ks[0])%1000));out.add(q)
+                    with open(f'{raw}{q[0]}_{q[1]}.raw','ab') as h: h.write(part.tobytes())
         print(src,len(d),'triangles, kept',kept,flush=True)
-    for (a,b),p in out.items(): np.save(f'{R}split/{a}_{b}.npy',np.concatenate(p))
+    for a,b in sorted(out): n=f'{raw}{a}_{b}.raw';np.save(f'{W}{a}_{b}.npy',np.fromfile(n,dtype=T));os.remove(n)
     print(len(out),'tiles')
 def build(tile):
     import ny_bound as nb,zdr
