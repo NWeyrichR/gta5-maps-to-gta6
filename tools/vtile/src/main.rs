@@ -1,5 +1,5 @@
 // Tiles a linear mip chain (mip 0 first, tightly packed elements) into the console layout,
-// using VODKA's texture layout module (texture.rs, GPL/MIT per its header).
+// using VODKA's texture layout module (texture.rs, not included: licence not confirmed).
 #[allow(dead_code)]
 mod texture;
 use texture::*;

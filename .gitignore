@@ -25,3 +25,4 @@ __pycache__/
 *.zip
 *.7z
 *.bak*
+/tools/vtile/src/texture.rs

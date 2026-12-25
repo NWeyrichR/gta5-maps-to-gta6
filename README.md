@@ -83,6 +83,10 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [Building it again](docs/BUILDING.md)
 - [Tests and known issues](docs/TESTING.md)
 
+## Licence
+
+[MIT](LICENSE) for the tools, scripts, plugins and documentation written for this project. It does not cover third-party code, nor the names, screenshots and game content of Grand Theft Auto, which belong to Rockstar Games / Take-Two. This project is not affiliated with them.
+
 ## Third-party code
 
-`tools/vtile/src/texture.rs` comes from VODKA and keeps the licence stated at the top of the file. `tools/cwx` uses the CodeWalker library, which is not included.
+`tools/vtile` needs a texture layout module, `src/texture.rs`, that came from VODKA. It is not included, because its licence could not be confirmed, so `vtile` does not build from this repository alone. `tools/cwx` uses the CodeWalker library, which is not included.
