@@ -3,7 +3,7 @@
 cd /d/GTAV || exit 1; for i in $(seq 1 60); do grep -qE "^files|rror" out/split_test.log && break; sleep 10; done
 grep -qE "^files .* only one 0 different 0$" out/split_test.log || { echo "STOPPED: split differs"; exit 1; }
 squeeze() { for a in "$@"; do for d in extract/$a[0-9]/tiles; do [ -d $d ] && MSYS2_ARG_CONV_EXCL='*' nice -n 15 compact /c "/s:$(cygpath -w $PWD/$d)" /i /q /exe:xpress8k > /dev/null 2>&1; done; done; echo "compressed $* $(date +%T) $(df -h /d | tail -1 | awk '{print $4}') free"; }
-for i in 1 2 3; do [ $i = 1 ] && P=7; [ $i = 2 ] && P=8; [ $i = 3 ] && P=9
+for i in 1 2 3; do [ $i = 1 ] && P=7; [ $i = 2 ] && P=9; [ $i = 3 ] && P=9
   grep -q "AREA FINISHED" out/whole_hills$i.log 2>/dev/null && continue
   [ $i = 1 ] || squeeze hills$((i-1))
   [ $i = 2 ] && squeeze beach west mid; [ $i = 3 ] && squeeze south east

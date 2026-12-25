@@ -805,6 +805,45 @@ unsafe extern "system" fn set_health(call: *const *const u64) {
     go(call)
 }
 // Leads a function of the game through ours. first = its first whole instructions (5 bytes or more), none of which depends on its place.
+// ---- MORE LOOSE OPEN_FILES OPEN AT ONCE ----
+// The streamer for loose files (RAW_STREAMER) keeps its open files in a table inside the object: +0x18 number of slots (400), +0x20 -> the slots, 0x18 bytes each, first word -1 = free.
+// 0x9686D0 looks for a free one and stops the game (int3 at 0x968724) when there is none. The game itself has few loose files; all of our map is made of them, and while it loads
+// 400 were not always enough. Every user reads size and place from the object, under the lock at 0x7BC7FA0, so a longer table takes its place under the same lock.
+const FILE_SLOT: (usize, &[u8]) = (0x96_86D0, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53]);
+const FILE_LOCK: usize = 0x7BC_7FA0;
+const LOCK: usize = 0x4B40;
+const UNLOCK: usize = 0x4D9_DAB0;
+const OPEN_FILES: usize = 4096;
+fn more_files(base: usize, dir: &std::path::PathBuf) {
+    if (0..FILE_SLOT.1.len()).any(|k| get::<u8>(base + FILE_SLOT.0 + k) != Some(FILE_SLOT.1[k])) {
+        return log(dir, "loose files: 400 open at once as before, the function looks different");
+    }
+    for _ in 0..60_000 {
+        let dev = get::<usize>(base + RAW_STREAMER).unwrap_or(0);
+        if dev != 0 && get::<u32>(dev + 0x18) == Some(400) && get::<usize>(dev + 0x20) == Some(dev + 0x28) {
+            unsafe {
+                let new = VirtualAlloc(0, OPEN_FILES * 0x18, 0x3000, 4);
+                if new == 0 {
+                    return log(dir, "loose files: 400 open at once as before, no memory");
+                }
+                let lock: extern "system" fn(usize) = std::mem::transmute(base + LOCK);
+                let unlock: extern "system" fn(usize) = std::mem::transmute(base + UNLOCK);
+                lock(base + FILE_LOCK);
+                std::ptr::copy_nonoverlapping((dev + 0x28) as *const u8, new as *mut u8, 400 * 0x18);
+                for k in 400..OPEN_FILES {
+                    ((new + k * 0x18) as *mut [i64; 3]).write([-1, 0, 0]);
+                }
+                (*((dev + 0x20) as *const AtomicUsize)).store(new, std::sync::atomic::Ordering::SeqCst); // the place first: 400 of the new ones are the old ones
+                (*((dev + 0x18) as *const std::sync::atomic::AtomicU32)).store(OPEN_FILES as u32, std::sync::atomic::Ordering::SeqCst);
+                unlock(base + FILE_LOCK);
+            }
+            return log(dir, &format!("loose files: {OPEN_FILES} may be open at once"));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    log(dir, "loose files: 400 open at once as before, the streamer was not found");
+}
+
 // ---- LOOSE FILES HAVE TEXTURES TOO ----
 // The index of a package holds, for every model, the list of its streamed textures (attribute 0x97C27D974803FFEC). When a file is registered, 0x518C3E0 (handle, entry, device)
 // sees whether there is one and sets the file's bit in the texture manager's table (0x98CC308: per module {bits, words, count}). From that bit the type gets +0x98 & 0x10 (0x50E6230),
@@ -1542,6 +1581,8 @@ fn run() {
         let _ = unsafe { lead(base, pool::WISH.0, pool::WISH.1, pool::wish as *const () as usize, &pool::WISH_ON) };
         let _ = unsafe { lead(base, pool::RECORD.0, pool::RECORD.1, pool::record as *const () as usize, &pool::RECORD_ON) };
     }
+    let here_too = dir.clone();
+    std::thread::spawn(move || more_files(base, &here_too));
     LISTED_AT.store(base, Relaxed);
     match unsafe { lead(base, LISTED.0, LISTED.1, listed as *const () as usize, &LISTED_ON) } {
         Ok(()) => log(&dir, "loose models are known to have textures"),

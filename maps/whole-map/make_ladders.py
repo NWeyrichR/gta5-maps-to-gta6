@@ -14,7 +14,7 @@ def mid(t): return (4500 + (t[0] + .5) * 200 - 5300, 4250 + (t[1] + .5) * 200 + 
 def turned(x, y, z): p, q = area.place(x, y, z), area.place(x + 1, y, z); return q[0] - p[0], q[1] - p[1]
 tiles = {}
 for f in sorted(glob.glob(R + 'ny/tiles/vc2vi_ss_*.zdr')):
-    m = re.match(r'vc2vi_ss_(\d+)_m(\d+)', os.path.basename(f)); tiles.setdefault((int(m[1]), -int(m[2])), f)
+    m = re.match(r'vc2vi_ss_(-?\d+)_m(\d+)', os.path.basename(f)); tiles.setdefault((int(m[1]), -int(m[2])), f)
 L = collections.defaultdict(dict); out = 0
 for l in open(R + 'ladders_v.txt'):
     q = l.split(); b = area.place(*map(float, q[1:4])); t = area.place(*map(float, q[4:7])); n = tuple(map(float, q[7:10])); k = (math.floor((b[0] + 800) / 200), math.floor((b[1] - 9350) / 200))

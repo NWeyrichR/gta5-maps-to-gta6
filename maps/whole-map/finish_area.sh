@@ -29,7 +29,7 @@ nice -n 10 python tools/make_far.py $AR || stop make_far; JOBS=${JOBS:-4} bash t
 python tools/check_end.py out/far/zdr > out/check_far.txt 2>&1 || stop far check
 fi
 # lamps, roads, people
-for a in $AR; do cat extract/$a[0-9]/lights.txt; done > extract/city_lights.txt; LAMPS=D:/GTAV/extract/city_lights.txt python tools/make_lodlights.py 752494000 752498000 out/lights | tail -1 && python tools/lodlight_check.py > out/lamp_check.txt 2>&1; tail -1 out/lamp_check.txt | cut -c1-200; grep -q 'all checks passed' out/lamp_check.txt || stop lamps
+for a in $AR; do cat extract/$a[0-9]/lights.txt; done | awk '!s[$0]++' > extract/city_lights.txt; LAMPS=D:/GTAV/extract/city_lights.txt python tools/make_lodlights.py 752494000 752498000 out/lights | tail -1 && python tools/lodlight_check.py > out/lamp_check.txt 2>&1; tail -1 out/lamp_check.txt | cut -c1-200; grep -q 'all checks passed' out/lamp_check.txt || stop lamps
 python tools/make_roads.py > out/roads.log && head -2 out/roads.log && cp out/roads.bin out/phase_beach/vc2vi_roads.bin || stop roads; python tools/gen_npcs.py 2>&1 | tail -1
 # the new tiles take their places
 O=out/old_redo_$T; mkdir -p $O/tiles $O/detail

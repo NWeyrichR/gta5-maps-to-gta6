@@ -19,7 +19,7 @@ at = lambda a, b, s=200: (4500 + (a + .5) * s - 5300, 4250 + (b + .5) * s + 5100
 def parts(folder, kind):   # tile -> its files (a big tile has several: _b, _c ...)
     d = collections.defaultdict(list)
     for f in sorted(glob.glob(f'{R}{folder}/vc2vi_{kind}_*.zdr')):
-        n = os.path.basename(f)[:-4]; m = re.match(rf'vc2vi_{kind}_(\d+)_m(\d+)', n)
+        n = os.path.basename(f)[:-4]; m = re.match(rf'vc2vi_{kind}_(-?\d+)_m(\d+)', n)
         if f'vc2vi_ss_{m[1]}_m{m[2]}' not in drop: d[int(m[1]), -int(m[2])].append(n)
     return d
 # +0x7F: which of the map's parents (0 = the only one, 255 = no parent); flag 4: part of a chain. As in 2989 stock maps; 255 with a parent crashes the game

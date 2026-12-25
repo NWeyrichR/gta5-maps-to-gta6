@@ -8,7 +8,7 @@ while read t; do t=${t%$'\r'}; [ -n "$t" ] || continue; z=vc2vi_vb_${t/_-/_m}.zb
 python - <<'P' || exit 1
 import os,re
 L=[]
-for f in sorted(os.listdir('out/vb/on')): a,b=re.match(r'vc2vi_vb_(\d+)_m(\d+)',f).groups(); L.append(f[:-4]+' '+open(f'out/vb/{a}_-{b}.box').read().strip())
+for f in sorted(os.listdir('out/vb/on')): a,b=re.match(r'vc2vi_vb_(-?\d+)_m(\d+)',f).groups(); L.append(f[:-4]+' '+open(f'out/vb/{a}_-{b}.box').read().strip())
 assert L and all(len(l.split())==7 for l in L); open('out/phase_beach/vc2vi_static.txt','w',newline='\n').write('\n'.join(L)+'\n'); print('static list',len(L))
 P
 bash out/stream_only.sh || exit 1; cp out/phase_beach/vc2vi_static.txt "/c/Users/nic/Desktop/vodka v0.4.13/plugins/vc2vi_static.txt"; echo "TAKEN $n, old ones in $O"

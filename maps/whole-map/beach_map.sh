@@ -6,7 +6,7 @@ mkdir -p out/vb/on out/zft out/lights stream; for f in out/vb/zbn/*.zbn; do ln -
 python - <<'P' || stop static
 import glob,os,re
 L=[]
-for f in sorted(os.listdir('out/vb/on')): a,b=re.match(r'vc2vi_vb_(\d+)_m(\d+)',f).groups(); L.append(f[:-4]+' '+open(f'out/vb/{a}_-{b}.box').read().strip())
+for f in sorted(os.listdir('out/vb/on')): a,b=re.match(r'vc2vi_vb_(-?\d+)_m(\d+)',f).groups(); L.append(f[:-4]+' '+open(f'out/vb/{a}_-{b}.box').read().strip())
 assert L and all(len(l.split())==7 for l in L); open('out/phase_beach/vc2vi_static.txt','w',newline='\n').write('\n'.join(L)+'\n'); print('static list',len(L),L[0])
 P
 bash tools/make_types.sh out/ny/vc2vi_ss out/ny/tiles 2>&1 | tail -2; bash tools/make_types.sh out/ny/vc2vi_sd out/ny/detail 2>&1 | tail -2; ZLOD=12000 bash tools/make_types.sh out/far/vc2vi_sar out/far/zdr 2>&1 | tail -2

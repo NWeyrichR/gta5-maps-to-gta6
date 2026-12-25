@@ -240,3 +240,17 @@ A few more, five to seven near 1768 -250, are real vehicles of the story's scrip
 **Memory.** With 16 GB the chain was stopped twice for low memory. `JOBS=2` in front of `whole_area.sh` or `finish_area.sh` halves the workers. The second stop came just after `v_bound.py split`, which loads the collision of all areas at once and is the likely cause (not measured); `FROM=vb finish_area.sh` goes on after it. It has to be split by region before the map grows further.
 
 **No cars at all** after the traffic script was reloaded many times in one session (`car: gave up at step car`). After a fresh start 11 cars drove in the same street. Test script changes with a restart, not with a series of reloads.
+
+## The hills, first part (24 December 2026)
+
+`cityhills_01` (229 maps): the map is now 521 tiles, 3,846 files, 6.1 GB, 604 collision files, 157 roads (194 km). Pictures from four places are complete (105 to 120 FPS once loaded).
+
+- **More than 36 parts.** `city_parts.sh` goes on with `city_0`, `city_1` ... and the builders read `city*`.
+- **Memory.** `v_bound.py split` now collects its tiles on the disk. Same 442 files, byte for byte, with 1.2 GB at most.
+- **Negative columns.** West of V x -3200 the tile numbers are below zero (Chumash pier). The names keep the sign, `vc2vi_vb_-1_m41`; every pattern that reads names needs `-?\d+`. The models of that strip were cut off by the tile box and come with the next part (`<part>.strip` = a box of its own).
+
+### The game stops while loading: 400 open loose files
+
+One of two starts ended with an `int3` at `0x968724`. The streamer for loose files (object behind `0x7BC7FC0`) has a table for its open files: number of slots at `+0x18` (400), pointer at `+0x20`, 0x18 bytes per slot, first word -1 = free. `0x9686D0` looks for a free slot and stops the game when there is none. The game has few loose files of its own; all of our map is made of them.
+
+Every user found takes size and place from the object, under the lock at `0x7BC7FA0`. The plugin therefore puts a table with 4,096 slots in its place (`more_files` in `lib.rs`). `raw_slots.py` counts the slots in use; the most seen in short samples during one start was 220, so the full table itself was not observed, only the stop it leads to. One start with the new table went through.
