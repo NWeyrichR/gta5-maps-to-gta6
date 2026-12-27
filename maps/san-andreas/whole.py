@@ -1,0 +1,215 @@
+"""whole.py <step> [...]: the whole of San Andreas as one GTA VI DLC pack. Steps, each can be repeated and goes on where it stopped:
+  models [processes] [only this txd]   a dictionary for each SA texture file and all models that use it
+  world                                 collision files, model types, maps
+  pack                                  D:/SADLC/out/sa_map.rpf"""
+import sys,os,json,shutil,collections,re,time,math,pickle
+sys.path[:0]=['D:/SADLC/tools','D:/VC2VI/pylib']
+from kit import *
+from sa import *
+from dff import *
+import mesh,numpy as np
+from v2vi import models,maps,pack,vi_body,collision,chain,dictionary_file
+from v2vi.names import key64,joaat
+NAME='sa_map';OFF=np.array([1800.,5600.,.3]);B=W+'whole/';OUT=B+'out/';NEUTRAL='sa_neutral';ND=W+'neutral/'
+TILE,CTILE=256,256;SCALE,LEAST,FAR=2.5,120.,6000.
+TWO_SIDED=0x200000                                     # SA's object flag "no backface culling"; VI's model type has 0x10000 for it
+t0=time.time();say=lambda *a: print('%5.0f s'%(time.time()-t0),*a,flush=True)
+dic=lambda x: 'sa_t_'+x
+clean=lambda t: 'sa_'+re.sub(r'[^a-z0-9_]','_',t)
+def data():
+    """what is placed, and which model and texture file it needs; kept in a file"""
+    p=B+'data.pickle'
+    if os.path.exists(p): return pickle.load(open(p,'rb'))
+    ide,ipl=lists();g=Img(G+'models/gta3.img');D,par=defs(ide);P=places(ipl,g,D)
+    noon=lambda h: h is None or (h[0]<=12<h[1] if h[0]<h[1] else 12>=h[0] or 12<h[1])
+    ok={k for k,p in enumerate(P) if p[1]&0xFF in(0,13) and p[0] in D and noon(D[p[0]][4]) and D[p[0]][0]+'.dff' in g.d}
+    far={p[9] for k,p in enumerate(P) if k in ok and p[9] in ok}|{k for k in ok if D[P[k][0]][0].startswith('lod')}
+    r=dict(D=D,par=par,P=P,near=sorted(ok-far),far=sorted(far));os.makedirs(B,exist_ok=True);pickle.dump(r,open(p,'wb'));return r
+def groups(d):
+    o=collections.defaultdict(dict)
+    for k in d['near']+d['far']: m,x=d['D'][d['P'][k][0]][:2];o[x].setdefault(m,1)
+    return {x:sorted(m) for x,m in o.items()}
+_g=None
+def group(a):
+    """one texture file with its models -> (txd, seconds, {model: fault}, textures not found)"""
+    global _g
+    x,ms,par=a;t=time.time();done=B+'done/'+x+'.json'
+    if os.path.exists(done): return None
+    if _g is None: _g=Img(G+'models/gta3.img')
+    g=_g;own=txd(g.get(x+'.txd')) if x+'.txd' in g.d else {};bad={};lost=set();box={}
+    j=Kit('g_'+x,{'host.bin':W+'vi/host.bin'});rows=[];cut=set();names=set()
+    for n,v in own.items():
+        try: px=mesh.pixels(v)
+        except Exception as e: bad['texture '+n]=repr(e)[:80];continue
+        n=clean(n)
+        if n in names: continue
+        names.add(n);p=j.tmp('png/%s.png'%n);mesh.png(p,px.shape[1],px.shape[0],px.tobytes());hole=(px[:,:,3]<250).mean()>.002
+        if hole: cut.add(n)
+        rows.append((n,p,'bc3' if hole else 'bc1'))
+    if rows:
+        dictionary_file.write(j,dic(x),rows,len(rows),'openrage',('--max-error','255','--mean-error','24'));shutil.copyfile(j.folder+'/out/'+dic(x)+'.stored.rsc',OUT+dic(x)+'.stored.rsc')
+    y=par.get(x);seen={x}
+    while y and y not in seen:                          # the parents' textures, only their names
+        seen.add(y)
+        for n,v in (txd(g.get(y+'.txd')) if y+'.txd' in g.d else {}).items():
+            n=clean(n)
+            if n in names: continue
+            names.add(n)
+            try:
+                if (mesh.pixels(v)[:,:,3]<250).mean()>.002: cut.add(n)
+            except Exception: pass
+        y=par.get(y)
+    m=j.tmp('own.manifest.tsv');open(m,'w',newline='\n').write('name\n'+''.join(n+'\n' for n in sorted(names)))
+    I={'host.bin':W+'vi/host.bin',**{'template/'+f[9:-4]:W+'vi/'+f for f in os.listdir(W+'vi') if f.startswith('material-')},
+       'dictionary0.stored.rsc':ND+NEUTRAL+'.stored.rsc','dictionary0.manifest.tsv':m,'dictionary1.stored.rsc':ND+NEUTRAL+'.stored.rsc','dictionary1.manifest.tsv':ND+NEUTRAL+'.manifest.tsv'}
+    I={k:os.path.abspath(v) for k,v in I.items()};j._inputs.update(I);j._known|={os.path.normcase(v) for v in I.values()}
+    j.params=models.params(I);mk=models.Maker(j,{})
+    for q in ms:
+        n='sa_'+q;out=OUT+n+'.stored.rsc'
+        try:
+            parts=[a for a in clump(g.get(q+'.dff')) if not re.search(r'_dam$|_vlo$',a[0])]
+            for _,_,ge in parts:
+                for a in ge['mats']:
+                    if a['tex']:
+                        c=clean(a['tex'])
+                        if c not in names: lost.add(a['tex']);c='cayo_neutral_diffuse'
+                        a['tex']=c
+            p=j.tmp('gltf/%s.gltf'%n);b=mesh.gltf(parts,p,cut,'cayo_neutral_white')
+            if b is None: bad[q]='no faces';continue
+            lo,hi=b;thin=hi-lo<.02
+            if thin.any():                              # VI's box needs a thickness: a triangle of 2 cm at one corner
+                c=np.array([lo,lo+[.02,0,0],lo+[.02,.02,.02]],np.float32)
+                parts.append(('thick',np.eye(4),dict(pos=c,tri=np.array([[0,1,2]]),tm=np.array([0]),uv=[np.zeros((3,2),np.float32)],col=None,mats=[parts[0][2]['mats'][0]])))
+                lo,hi=mesh.gltf(parts,p,cut,'cayo_neutral_white')
+            mk.make(p,n,out);box[q]=(np.asarray(lo,float).tolist(),np.asarray(hi,float).tolist())
+        except Exception as e: bad[q]=(repr(e) if not str(e) else str(e))[-160:]
+    json.dump(dict(box=box,bad=bad,lost=sorted(lost),dictionary=bool(rows)),open(done+'~','w'));os.replace(done+'~',done)
+    shutil.rmtree(j.folder,ignore_errors=True);return x,time.time()-t,bad,sorted(lost)
+def safe(a):
+    try: return group(a)
+    except Exception as e: return a[0],0,{'GROUP':str(e)[-250:]},[]
+def step_models(n=5,only=None):
+    from multiprocessing import Pool
+    d=data();gr=groups(d);os.makedirs(OUT,exist_ok=True);os.makedirs(B+'done',exist_ok=True)
+    for x in list(gr):                                  # a parent texture file without models of its own
+        y=d['par'].get(x)
+        while y: gr.setdefault(y,[]);y=d['par'].get(y)
+    todo=[(x,m,d['par']) for x,m in sorted(gr.items(),key=lambda a:-len(a[1])) if (only is None or x==only) and not os.path.exists(B+'done/'+x+'.json')]
+    say(len(gr),'groups,',sum(map(len,gr.values())),'models; to do',len(todo),'groups,',sum(len(a[1]) for a in todo),'models');k=q=0
+    with Pool(int(n)) as p:
+        for r in p.imap_unordered(safe,todo):
+            if r is None: continue
+            k+=1;q+=len(gr[r[0]])
+            if r[2]: print('  ',r[0],str(r[2])[:300],flush=True)
+            if k%40==0 or only: say(k,'groups',q,'models',r[0],'%.1f s'%r[1],'not found',r[3][:4])
+    say('done')
+def made():
+    o={};D=set()
+    for f in os.listdir(B+'done'):
+        r=json.load(open(B+'done/'+f));o.update(r['box'])
+        if r['dictionary']: D.add(f[:-5])
+    return o,D
+def turn(q):
+    x,y,z,w=-q[0],-q[1],-q[2],q[3];n=math.sqrt(x*x+y*y+z*z+w*w) or 1;x,y,z,w=x/n,y/n,z/n,w/n
+    return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
+CUBE=np.array([[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]])
+def cell(a):
+    """one square of collision in world coordinates"""
+    name,items=a;V=[];F=[];PR=[];nv=0
+    for c,q,at0 in items:
+        M=turn(q);at=lambda v: np.asarray(v,float).reshape(-1,3)@M.T+at0
+        if len(c[6]): V.append(at(c[5]));F.append(np.asarray(c[6]).reshape(-1,3)+nv);nv+=len(c[5])
+        for lo,hi,_ in c[4]: V.append(at([[(lo,hi)[b>>k&1][k] for k in range(3)] for b in range(8)]));F.append(CUBE+nv);nv+=8
+        for ce,r,_ in c[3]: V.append(at([ce]));PR.append(dict(kind='sphere',vertices=[nv],radius=float(r),material=0));nv+=1
+    if not V: return name,0,0,'empty'
+    V=np.concatenate(V);F=np.concatenate(F) if F else np.zeros((0,3),int)
+    if len(F): F=F[np.linalg.norm(np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]]),axis=1)>1e-6]
+    try:
+        j=Kit('c_'+name,{'template':W+'vi/bound-template.bin'});s=collision.store(j,'start',collision.template(vi_body.read(W+'vi/bound-template.bin')))
+        p=j.tmp('col.json');json.dump(dict(vertices=V.tolist(),triangles=F.tolist(),materials=['v:0'],triangle_materials=[0]*len(F),primitives=PR),open(p,'w'))
+        m=j.tmp('mat.tsv');open(m,'w',newline='\n').write('v:0\t0x%X\n'%collision.SURFACE)
+        j.tool('openrage',['rpf','scan-bound-mesh',s,'0','--mesh',p,'--out',OUT+name+'.stored.rsc','--materials',m,'--primitive-extent','128'])
+        shutil.rmtree(j.folder,ignore_errors=True)
+    except Exception as e: return name,len(F),len(PR),str(e)[-300:]
+    return name,len(F),len(PR),None
+def step_world(n=5):
+    from multiprocessing import Pool
+    d=data();D,P=d['D'],d['P'];box,dicts=made();g=Img(G+'models/gta3.img');C={}
+    for f in g.d:
+        if f.endswith('.col'):
+            for c in cols(g.get(f)): C[c[0]]=c
+    use=lambda k: D[P[k][0]][0] in box
+    near,far=[k for k in d['near'] if use(k)],[k for k in d['far'] if use(k)];say('near',len(near),'far',len(far),'left out',len(d['near'])+len(d['far'])-len(near)-len(far))
+    cells=collections.defaultdict(list)
+    for k in near:
+        p=P[k];c=C.get(D[p[0]][0])
+        if c is not None: cells['sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c,p[5:9],np.array(p[2:5])+OFF))
+    good=[];tr=0
+    with Pool(int(n)) as pool:
+        for m,a,b,e in pool.imap_unordered(cell,sorted(cells.items(),key=lambda x:-len(x[1]))):
+            tr+=a
+            if e: print('  ',m,a,b,e,flush=True)
+            else: good.append(m)
+    say(len(good),'collision files,',tr,'triangles')
+    # model types
+    draw=lambda i: max(LEAST,D[i][2]*SCALE)
+    ty={};far_models={D[P[k][0]][0] for k in far}
+    for k in near+far: ty.setdefault(D[P[k][0]][0],P[k][0])
+    ms=sorted(ty);I={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};TY=[]
+    for a in range(0,len(ms),2500):
+        nm='sa_types_%d.ityp'%(a//2500);j=Kit('types_%d'%(a//2500),I);df=[]
+        for m in ms[a:a+2500]:
+            i=ty[m];lo,hi=box[m];n_='sa_'+m;x=D[i][1]
+            while x not in dicts and x in d['par']: x=d['par'][x]
+            df.append(dict(name=n_,texture_dictionary='0x%016X'%key64(dic(x) if x in dicts else NEUTRAL),lodDist=FAR if m in far_models else draw(i),hdTextureDist=60.,flags=maps.TYPE_FLAGS|(0x10000 if D[i][3]&TWO_SIDED else 0),specialAttribute=0,
+                bbMin=lo,bbMax=hi,bsCentre=[(u+v)/2 for u,v in zip(lo,hi)],bsRadius=math.dist(lo,hi)/2,physicsDictionary='0x%08X'%joaat(n_),assetType=maps.DRAWABLE))
+        shutil.copyfile(maps._types(j,nm,df),OUT+nm+'.stored.rsc');TY.append(nm)
+    say('types',len(ms),TY)
+    # maps: one for all far copies, near ones by square
+    row={k:r for r,k in enumerate(far)};kids=collections.Counter(P[k][9] for k in near if P[k][9] in row);reach=collections.defaultdict(float)
+    for k in near:
+        if P[k][9] in row: reach[P[k][9]]=max(reach[P[k][9]],draw(P[k][0]))
+    def ent(k,dist,level,**more):
+        p=P[k];m=D[p[0]][0];lo,hi=box[m];n_='sa_'+m
+        return dict(archetype_word='0x%016X'%key64(n_),archetype_name32='0x%08X'%joaat(n_),position=(np.array(p[2:5])+OFF).tolist(),rotation=list(p[5:9]),scaleXY=1.,scaleZ=1.,lodDist=dist,lodLevel=level,flags=0,tintValue=0,
+                    archetype_lodDist=FAR if m in far_models else draw(ty[m]),bbMin=lo,bbMax=hi,**more)
+    MP={}
+    def one(name,e,flags,parent):
+        j=Kit('m_'+name,I);base=dict(name=name,flags=0,contentFlags=flags,**({'parentMaps':[parent]} if parent else {}))
+        inner,outer=maps._build(j,'alone',dict(base,entities=e));c=[(u+v)/2 for u,v in zip(*outer)]
+        h=max(max((v-u)/2 for u,v in zip(*outer)),max(math.dist(x['position'][:2],c[:2])+x['lodDist']+math.dist(x['bbMin'],x['bbMax']) for x in e))
+        maps._build(j,'out',dict(base,entities=e,entitiesExtents=inner,streamingExtents=[[u-h for u in c],[u+h for u in c]]))
+        shutil.copyfile(j.folder+'/out/%s.stored.rsc'%name,OUT+name+'.stored.rsc');shutil.rmtree(j.folder,ignore_errors=True);MP[name]=len(e)
+    one('sa_far',[ent(k,FAR,'LOD' if kids[k] else 'ORPHANHD',**(dict(externalChildren=kids[k],numChildren=kids[k],childLodDist=reach[k]) if kids[k] else {})) for k in far],maps.LOD_MAP,'')
+    T=collections.defaultdict(list)
+    for k in near: T['sa_n_%d_%d'%((P[k][2]+3200)//TILE,(P[k][3]+3200)//TILE)].append(k)
+    def tile(a):
+        n_,ks=a;one(n_,[ent(k,reach[P[k][9]],'HD',parentMap=0,parentIndex=row[P[k][9]]) if P[k][9] in row else ent(k,draw(P[k][0]),'ORPHANHD') for k in ks],maps.NEAR_MAP,'sa_far')
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(int(n)) as ex: list(ex.map(tile,sorted(T.items())))
+    json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()))
+def step_pack():
+    w=json.load(open(B+'world.json'));tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
+    rows=[('sa_'+m,pack.MODEL) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]
+    if os.path.exists(B+'roads.json'): rows+=[(n,0x0B) for n in json.load(open(B+'roads.json'))]
+    shutil.copyfile(ND+NEUTRAL+'.stored.rsc',OUT+NEUTRAL+'.stored.rsc')
+    assert len({key64(n) for n,_ in rows})==len(rows)==len({joaat(n) for n,_ in rows}),'two names with one key'
+    rows=[dict(key='0x%016x'%key64(n),name=n,type='0x%02X'%k,types=tys if k==pack.MAP else '',body=n) for n,k in rows];rows.sort(key=lambda r:r['key'])
+    j=Kit('pack',{'seed':W+'vi/record-schema.bin',**{r['name']:OUT+r['name']+'.stored.rsc' for r in rows}});x=pack.Archive(j,j.input('seed'));near=[r for r in rows if r['type']=='0x49'];x.add(near)
+    for k in pack.SEED_FIRST: x.do('remove','--entry',k)
+    x.do('drop-column','--entry',pack.SEED_COLUMN[0],'--column',pack.SEED_COLUMN[1])
+    for k in pack.SEED_LAST: x.do('remove','--entry',k)
+    x.records(near);say('records of',len(near),'maps');x.add([r for r in rows if r['type']!='0x49']);x.do('defrag');say(len(rows),'entries')
+    with open(x.now,'r+b') as f: f.seek(16);f.write(bytes(8))
+    top=j.tmp('top/x')[:-2]
+    for n,f in {'setup2.xml':'setup2.xml','content.xml':'content.xml','changesets/ccs_%s.meta'%NAME:'changeset.meta'}.items():
+        open(j.tmp('top/'+n),'w',encoding='utf-8',newline='\n').write(open(T+'pack/'+f,encoding='utf-8').read().replace('mapport_cayo',NAME))
+    os.replace(x.now,j.tmp('top/levels/americas/props/%s_metadata'%NAME))
+    def up(x):
+        y=w['par'].get(x);seen=set()
+        while y and y not in w['dicts'] and y not in seen: seen.add(y);y=w['par'].get(y)
+        return dic(y) if y and y in w['dicts'] and y!=x else NEUTRAL
+    open(B+'chain','wb').write(chain.body([(dic(x),up(x)) for x in w['dicts']]))
+    x=pack.Archive(j,j.input('seed'));x.now=top;x.do('build','--key-from',j.input('seed'));x.do('add','--name','data/%s_txdchain'%NAME,'--with',B+'chain','--class',pack.DATA_FILE);x.do('defrag')
+    o='D:/SADLC/out/%s.rpf'%NAME;shutil.move(x.now,o);say('pack',os.path.getsize(o)>>20,'MB');shutil.rmtree(j.folder,ignore_errors=True)
+if __name__=='__main__': {'models':step_models,'world':step_world,'pack':step_pack}[sys.argv[1]](*sys.argv[2:])
