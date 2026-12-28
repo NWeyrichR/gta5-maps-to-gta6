@@ -1,0 +1,6 @@
+# icons of the map that are left out: return address of who makes them
+c1a0cd places of the world
+c1a573 places of the world, second kind
+c1a797 places of the world, renewed
+c19dcc places of the world, by the style
+# 1b19191 are the player's own markers: never leave them out

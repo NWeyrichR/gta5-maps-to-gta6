@@ -1,0 +1,3 @@
+# controls of the player that do nothing
+INPUT_PHONE
+INPUT_CHARACTER_WHEEL

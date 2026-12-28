@@ -1,0 +1,24 @@
+# Leonida: files of the level that are left out (! keeps one)
+levels/americas/map/terrain/
+levels/americas/map/environment/
+# its places for people, parked cars and spawners
+levels/americas/scenario/scenarioregions.rpf
+levels/americas/scenarios/regions/
+levels/americas/ai/popzonespawnerinfo
+levels/americas/ai/shapespawnerinfo
+levels/americas/gameshape_extra/vehiclegen_
+# its picture on the small map and the pause map
+levels/americas/map/minimap
+# its roads (traffic)
+levels/americas/road_nodes
+levels/americas/pavement_nodes
+# what else puts people and vehicles into Leonida, and its icons on the map
+levels/americas/ai/carparks
+levels/americas/ai/vehiclepoints
+levels/americas/ai/desiredpedinfo
+levels/americas/publictransportdata
+levels/americas/pedschedules
+levels/americas/worldevents/
+levels/americas/dynamicmapscenes/
+# names of places over the small map
+levels/americas/locationnamelookups

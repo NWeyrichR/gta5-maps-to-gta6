@@ -1,0 +1,4 @@
+DrawableStore 20000
+#1efc75e3 60000
+#89fda7d2 250
+BUILDING 40000

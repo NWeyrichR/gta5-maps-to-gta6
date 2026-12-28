@@ -8,7 +8,7 @@ from kit import *
 from sa import *
 from dff import *
 import mesh,numpy as np
-from v2vi import models,maps,pack,vi_body,collision,chain,dictionary_file
+from v2vi import models,maps,pack,vi_body,collision,chain,dictionary_file,lights,metafile
 from v2vi.names import key64,joaat
 NAME='sa_map';OFF=np.array([1800.,5600.,.3]);B=W+'whole/';OUT=B+'out/';NEUTRAL='sa_neutral';ND=W+'neutral/'
 TILE,CTILE=256,256;SCALE,LEAST,FAR=2.5,120.,6000.
@@ -21,8 +21,7 @@ def data():
     p=B+'data.pickle'
     if os.path.exists(p): return pickle.load(open(p,'rb'))
     ide,ipl=lists();g=Img(G+'models/gta3.img');D,par=defs(ide);P=places(ipl,g,D)
-    noon=lambda h: h is None or (h[0]<=12<h[1] if h[0]<h[1] else 12>=h[0] or 12<h[1])
-    ok={k for k,p in enumerate(P) if p[1]&0xFF in(0,13) and p[0] in D and noon(D[p[0]][4]) and D[p[0]][0]+'.dff' in g.d}
+    ok={k for k,p in enumerate(P) if p[1]&0xFF in(0,13) and p[0] in D and D[p[0]][0]+'.dff' in g.d}
     far={p[9] for k,p in enumerate(P) if k in ok and p[9] in ok}|{k for k in ok if D[P[k][0]][0].startswith('lod')}
     r=dict(D=D,par=par,P=P,near=sorted(ok-far),far=sorted(far));os.makedirs(B,exist_ok=True);pickle.dump(r,open(p,'wb'));return r
 def groups(d):
@@ -132,6 +131,53 @@ def cell(a):
         shutil.rmtree(j.folder,ignore_errors=True)
     except Exception as e: return name,len(F),len(PR),str(e)[-300:]
     return name,len(F),len(PR),None
+HOURS=0x76B0C56C;PLAIN=0x82D6FC83
+def hours(h):
+    """(20, 6) -> VI's word with one bit for each hour"""
+    a,b=h[0]%24,h[1]%24;r=0
+    while a!=b: r|=1<<a;a=(a+1)%24
+    return r
+NIGHT=hours((20,6));DAY=0xFFFFFF
+def with_hours(stored,at):
+    """a types file whose definitions all become VI's kind with hours. at: {name32: hours}"""
+    m=metafile.parse(b''.join(vi_body.unstored(stored)));own=metafile.parse(vi_body.read(W+'vi/types-am_beach.bin')).class_of(HOURS);grown=set()
+    for i,b in enumerate(m.blocks):
+        if b[0]!=PLAIN: continue
+        d=b''
+        for o in range(0,len(b[1]),0xB8): x=b[1][o:o+0xB8];d+=x+struct.pack('<II',at[struct.unpack_from('<I',x,0x78)[0]],0)
+        b[0],b[1]=HOURS,d;grown.add(i+1)
+    for b in m.blocks:
+        if b[0]!=lights.POINTERS: continue
+        v=list(struct.unpack('<%dQ'%(len(b[1])//8),b[1]))
+        for k,x in enumerate(v):
+            if x&0xFFFFF in grown: o=x>>20;assert o%0xB8==0;v[k]=(o//0xB8*0xC0)<<20|x&0xFFFFF
+        b[1]=struct.pack('<%dQ'%len(v),*v)
+    assert grown;m.classes=[own if c.name==PLAIN else c for c in m.classes];return vi_body.stored([metafile.build(m)])
+def lamp(x):
+    """a light of an SA model (2dfx) as v2vi's light record takes it; None: not shown. Values as VI's own lamps and beacons have them"""
+    c,rng,show=x['col'][:3],x['range'],x['show']
+    if show in(8,10): return None                       # level crossings and rain only
+    if show==7 and not(c[0]>200 and c[1]<60): return None # of a traffic light only the red lamp: nothing switches them yet
+    small=rng<=0 or show==7;low=x['p'][2]<1.5;plane=not small and not low
+    return dict(posn=tuple(x['p']),colour=c,intensity=120. if small else 150. if low else 900.,falloff=5. if small else 8. if low else max(20.,rng*2.2),falloffExponent=8.,
+        flags=(0x180 if not small and not low else 0)|(lights.HAS_PLANE if plane else 0),cullingPlane=(0.,0.,-1.,.15),timeFlags=DAY if x['flags']&0x20 else NIGHT,
+        volIntensity=0.,volSizeScale=1.,volOuterIntensity=0.,coronaSize=min(2.,x['size']),volOuterExponent=1.,shadowNearClip=.1,coronaIntensity=.5 if x['size'] else 0.,coronaZBias=.1,
+        direction=(0.,0.,-1.),tangent=(1.,0.,0.),coneInnerAngle=10.,coneOuterAngle=80.,extents=(1.,0.,0.),shadowFadeDistance=36 if not small and not low else 0,
+        volOuterColour=(255,255,255),flashiness={1:1,2:2,3:3,4:3}.get(show,0),lightFadeDistance=0,specularFadeDistance=0,volumetricFadeDistance=0,lightType=1,groupId=0,lightHash=0)
+def lamps(g,ms):
+    o={}
+    for m in ms:
+        b=g.get(m+'.dff')
+        if b.find(struct.pack('<I',0x253F2F8))<0: continue
+        r=[]
+        for n_,M,ge in clump(b):
+            if re.search(r'_dam$|_vlo$',n_): continue
+            for x in ge['fx']:
+                if x['t']==0:
+                    y=lamp(dict(x,p=(np.append(np.array(x['p']),1.)@M)[:3].tolist()))
+                    if y: r.append(y)
+        if r: o[m]=r
+    return o
 def step_world(n=5):
     from multiprocessing import Pool
     d=data();D,P=d['D'],d['P'];box,dicts=made();g=Img(G+'models/gta3.img');C={}
@@ -155,31 +201,39 @@ def step_world(n=5):
     draw=lambda i: max(LEAST,D[i][2]*SCALE)
     ty={};far_models={D[P[k][0]][0] for k in far}
     for k in near+far: ty.setdefault(D[P[k][0]][0],P[k][0])
-    ms=sorted(ty);I={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};TY=[]
-    for a in range(0,len(ms),2500):
-        nm='sa_types_%d.ityp'%(a//2500);j=Kit('types_%d'%(a//2500),I);df=[]
-        for m in ms[a:a+2500]:
+    ms=sorted(ty);I={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};TY=[];LT='types-am_beach.bin';I[LT]=W+'vi/'+LT
+    L=lamps(g,{D[P[k][0]][0] for k in near});classes=lights.classes_of(Kit('lt',I),[LT]);timed=[m for m in ms if D[ty[m]][4]];rest=[m for m in ms if not D[ty[m]][4]]
+    for a,(nm,part) in enumerate([('sa_types_%d.ityp'%(a//2500),rest[a:a+2500]) for a in range(0,len(rest),2500)]+[('sa_types_hours.ityp',timed)]):
+        j=Kit('types_%d'%a,I);df=[]
+        for m in part:
             i=ty[m];lo,hi=box[m];n_='sa_'+m;x=D[i][1]
             while x not in dicts and x in d['par']: x=d['par'][x]
             df.append(dict(name=n_,texture_dictionary='0x%016X'%key64(dic(x) if x in dicts else NEUTRAL),lodDist=FAR if m in far_models else draw(i),hdTextureDist=60.,flags=maps.TYPE_FLAGS|(0x10000 if D[i][3]&TWO_SIDED else 0),specialAttribute=0,
                 bbMin=lo,bbMax=hi,bsCentre=[(u+v)/2 for u,v in zip(lo,hi)],bsRadius=math.dist(lo,hi)/2,physicsDictionary='0x%08X'%joaat(n_),assetType=maps.DRAWABLE))
-        shutil.copyfile(maps._types(j,nm,df),OUT+nm+'.stored.rsc');TY.append(nm)
-    say('types',len(ms),TY)
+        b=open(maps._types(j,nm,df),'rb').read()
+        if part is timed: b=with_hours(b,{joaat('sa_'+m):hours(D[ty[m]][4]) for m in part})
+        b,have=lights.carriers(b,{joaat('sa_'+m) for m in part if m in L},classes);open(OUT+nm+'.stored.rsc','wb').write(b);TY.append(nm)
+    say('types',len(ms),TY,'with hours',len(timed),'with lights',len(L))
     # maps: one for all far copies, near ones by square
     row={k:r for r,k in enumerate(far)};kids=collections.Counter(P[k][9] for k in near if P[k][9] in row);reach=collections.defaultdict(float)
     for k in near:
         if P[k][9] in row: reach[P[k][9]]=max(reach[P[k][9]],draw(P[k][0]))
     def ent(k,dist,level,**more):
         p=P[k];m=D[p[0]][0];lo,hi=box[m];n_='sa_'+m
-        return dict(archetype_word='0x%016X'%key64(n_),archetype_name32='0x%08X'%joaat(n_),position=(np.array(p[2:5])+OFF).tolist(),rotation=list(p[5:9]),scaleXY=1.,scaleZ=1.,lodDist=dist,lodLevel=level,flags=0,tintValue=0,
+        return dict(sa=m,archetype_word='0x%016X'%key64(n_),archetype_name32='0x%08X'%joaat(n_),position=(np.array(p[2:5])+OFF).tolist(),rotation=list(p[5:9]),scaleXY=1.,scaleZ=1.,lodDist=dist,lodLevel=level,flags=0,tintValue=0,
                     archetype_lodDist=FAR if m in far_models else draw(ty[m]),bbMin=lo,bbMax=hi,**more)
     MP={}
-    def one(name,e,flags,parent):
+    NL=[]
+    def one(name,e0,flags,parent):
+        e=[{k:v for k,v in x.items() if k!='sa'} for x in e0]
         j=Kit('m_'+name,I);base=dict(name=name,flags=0,contentFlags=flags,**({'parentMaps':[parent]} if parent else {}))
         inner,outer=maps._build(j,'alone',dict(base,entities=e));c=[(u+v)/2 for u,v in zip(*outer)]
         h=max(max((v-u)/2 for u,v in zip(*outer)),max(math.dist(x['position'][:2],c[:2])+x['lodDist']+math.dist(x['bbMin'],x['bbMax']) for x in e))
         maps._build(j,'out',dict(base,entities=e,entitiesExtents=inner,streamingExtents=[[u-h for u in c],[u+h for u in c]]))
-        shutil.copyfile(j.folder+'/out/%s.stored.rsc'%name,OUT+name+'.stored.rsc');shutil.rmtree(j.folder,ignore_errors=True);MP[name]=len(e)
+        b=open(j.folder+'/out/%s.stored.rsc'%name,'rb').read()
+        own=[[r_,int(x['archetype_name32'],16),x['position'],0,(0.,0.,0.),L[x['sa']]] for r_,x in enumerate(e0) if x['sa'] in L] if name!='sa_far' else []
+        if own: b=lights.hang(b,own,1.,classes);NL.append((sum(len(o[5]) for o in own),name))
+        open(OUT+name+'.stored.rsc','wb').write(b);shutil.rmtree(j.folder,ignore_errors=True);MP[name]=len(e)
     one('sa_far',[ent(k,FAR,'LOD' if kids[k] else 'ORPHANHD',**(dict(externalChildren=kids[k],numChildren=kids[k],childLodDist=reach[k]) if kids[k] else {})) for k in far],maps.LOD_MAP,'')
     T=collections.defaultdict(list)
     for k in near: T['sa_n_%d_%d'%((P[k][2]+3200)//TILE,(P[k][3]+3200)//TILE)].append(k)
@@ -187,7 +241,7 @@ def step_world(n=5):
         n_,ks=a;one(n_,[ent(k,reach[P[k][9]],'HD',parentMap=0,parentIndex=row[P[k][9]]) if P[k][9] in row else ent(k,draw(P[k][0]),'ORPHANHD') for k in ks],maps.NEAR_MAP,'sa_far')
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(int(n)) as ex: list(ex.map(tile,sorted(T.items())))
-    json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()))
+    json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()),'lights',sum(a for a,_ in NL),'most in one map',max(NL))
 def step_pack():
     w=json.load(open(B+'world.json'));tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
     rows=[('sa_'+m,pack.MODEL) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]

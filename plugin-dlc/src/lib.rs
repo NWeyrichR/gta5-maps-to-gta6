@@ -154,7 +154,7 @@ fn text(at: usize) -> String {
     if get::<u8>(at + 15).unwrap_or(0) & 0x80 != 0 { cstr(at) } else { ptr(at).map(cstr).unwrap_or_default() }
 }
 fn save(name: &str, b: &[u8]) {
-    if !study() { return; }
+    if !study() && !study_level() { return; }
     let n: String = name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '~' }).collect();
     let _ = std::fs::write(out().join(n), b);
 }
@@ -332,7 +332,7 @@ unsafe extern "system" fn list(this: usize) -> usize {
         let install: extern "system" fn(usize, u32) -> usize = std::mem::transmute(BASE.load(Relaxed) + 0x275_AEF0);
         log(&format!("  installed: {:x}", install(this, get::<u32>(c + 0x140).unwrap_or(0)) & 0xFF));
     }
-    log("== end of the list");
+    log(&format!("== end of the list; {} files of the level left out", LEFT_OUT.load(Relaxed)));
     r
 }
 static HOW: AtomicUsize = AtomicUsize::new(0);
@@ -386,6 +386,7 @@ const PLAYER_PED_ID: usize = 0x0450_4480;
 const GET_ENTITY_COORDS: usize = 0x03C0_9D00;
 const SET_ENTITY_COORDS_NO_OFFSET: usize = 0x03C1_36D0;
 const FREEZE_ENTITY_POSITION: usize = 0x03C0_8A00;
+const START_PLAYER_TELEPORT: usize = 0x0450_9330;
 const SET_CLOCK_TIME: usize = 0x03CD_69A0;
 
 /// For study only. "call f a b c ...": f and numbers in hex, "g+123" = the game's start + 123, "v+8" = 8 in our own room of 64 KB, "'text" = a text, "[x]" = what stands at x,
@@ -435,6 +436,7 @@ fn study_read(rest: &str) {
 unsafe fn hand() {
     let me = native(PLAYER_PED_ID, &[]);
     if me[0] == 0 && me[1] == 0 { return; }
+    if PLAYER.load(Relaxed) == 0 { PLAYER.store(GetTickCount64(), Relaxed); }
     let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
     let _ = std::fs::write(here().join("vdlc_at.txt"), format!("{:.2} {:.2} {:.2}\n", f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)));
     let file = here().join("vdlc_do.txt");
@@ -442,30 +444,398 @@ unsafe fn hand() {
     if std::fs::remove_file(&file).is_err() { return; }
     for l in orders.lines() {
         if let Some(rest) = l.strip_prefix("call ") { study_call(rest); continue; }
+        if let Some(rest) = l.strip_prefix("copy ") { copy(rest.trim()); continue; } // a file of the game, to the study folder
+        if let Some(rest) = l.strip_prefix("poke ") { // poke x value bytes
+            let w: Vec<usize> = rest.split_whitespace().map(value).collect();
+            if w.len() == 3 && writable(w[0], w[2].min(8)) { std::ptr::copy_nonoverlapping(w[1].to_le_bytes().as_ptr(), w[0] as *mut u8, w[2].min(8)); log(&format!("written {l}")); }
+            continue;
+        }
+        if let Some(rest) = l.strip_prefix("dump ") {
+            let w: Vec<&str> = rest.split_whitespace().collect(); // dump x n name: to a file in the study folder
+            if w.len() == 3 { let (at, n) = (value(w[0]), value(w[1]).min(0x800_0000)); if readable(at, n) { save(w[2], std::slice::from_raw_parts(at as *const u8, n)); log(&format!("dumped {l}")); } else { log(&format!("not readable: {l}")); } }
+            continue;
+        }
         if let Some(rest) = l.strip_prefix("read ") { study_read(rest); continue; }
         let w: Vec<&str> = l.split_whitespace().collect();
         let n: Vec<f32> = w.iter().skip(1).filter_map(|x| x.parse().ok()).collect();
         match (w.first().copied(), &n[..]) {
             (Some("go"), [x, y, z]) => { let v = vector(*x, *y, *z); native(SET_ENTITY_COORDS_NO_OFFSET, &[me[0], me[1], v[0], v[1], 0, 0, 0, 0]); }
+            // the game's own way for the player: it waits until the place is loaded. ground 1: down to the ground. The one above, called while the player stands frozen, can wait forever for the physics
+            (Some("jump"), [x, y, z, heading, ground]) => { let v = vector(*x, *y, *z); native(START_PLAYER_TELEPORT, &[0, v[0], v[1], heading.to_bits() as u64, 1, (*ground != 0.0) as u64, 0, 0, 0, 0]); }
             (Some("hold"), [on]) => { native(FREEZE_ENTITY_POSITION, &[me[0], me[1], (*on != 0.0) as u64]); }
+            (Some("scripts"), []) => {
+                native(0x446_1FA0, &[]);
+                for _ in 0..600 {
+                    let id = native(0x446_1F50, &[0, 0])[0];
+                    if id as u32 == 0 || id as u32 == u32::MAX { break; }
+                    let r = native(0x445_E410, &[id]);
+                    log(&format!("script {id:x} {:x} '{}'", r[0], cstr(r[0] as usize)));
+                }
+            }
+            (Some("fog"), [on]) => FOG.store((*on == 0.0) as usize, Relaxed),
+            (Some("kill"), [id]) => { native(0x446_8B10, &[*id as u64]); }
+            (Some("reveal"), [step]) => { reveal(*step); }
+            (Some("near"), []) => for (what, f) in [("people", 0x4BC_B640usize), ("vehicles", 0x4BC_B6A0)] {
+                let list = room() + 0x4000;
+                std::ptr::write_bytes(list as *mut u8, 0, 0x1000);
+                *(list as *mut u64) = 60;
+                native(f, &[me[0], me[1], list as u64, u64::MAX]);
+                log(&format!("near {what}: {:x?}", (0..12).map(|k| *((list + 8 * k) as *const u64)).collect::<Vec<_>>()));
+            },
             (Some("time"), [h]) => { native(SET_CLOCK_TIME, &[*h as u64, 0, 0, 0]); }
             _ => { log(&format!("not understood: {l}")); continue; }
         }
         log(&format!("done: {l}"));
     }
 }
+// The game's stores have the size its configuration gives them (0x50CEF40: table, rows, hash of the name, default). The store of models has 172,000 places and nearly all are
+// taken, so a big map needs more. The game asks once, before it makes the store, so it makes a bigger one itself. vdlc_room.txt: lines "name places to add", or #hash for a name that is not known
+static ROOM_ON: AtomicUsize = AtomicUsize::new(0);
+fn joaat(s: &str) -> u32 {
+    let mut h = 0u32;
+    for c in s.to_lowercase().bytes() { h = h.wrapping_add(c as u32); h = h.wrapping_add(h << 10); h ^= h >> 6; }
+    h = h.wrapping_add(h << 3); h ^= h >> 11; h.wrapping_add(h << 15)
+}
+fn more() -> &'static Vec<(u32, u32, String)> {
+    static M: std::sync::OnceLock<Vec<(u32, u32, String)>> = std::sync::OnceLock::new();
+    M.get_or_init(|| std::fs::read_to_string(here().join("vdlc_room.txt")).unwrap_or_default().lines()
+        .filter_map(|l| { let (n, k) = l.trim().split_once(' ')?; Some((n.strip_prefix('#').and_then(|h| u32::from_str_radix(h, 16).ok()).unwrap_or_else(|| joaat(n)), k.trim().parse().ok()?, n.to_string())) }).collect())
+}
+unsafe extern "system" fn room_for(table: usize, rows: u32, name: u32, usual: u32) -> u32 {
+    // the lookup itself, as the game has it: its first instructions hold a jump, so they cannot be moved elsewhere and called
+    let mut r = usual;
+    if rows != 0 {
+        let mut row = *((table + 8 * (name % rows) as usize) as *const usize);
+        while row != 0 {
+            if *(row as *const u32) == name { let v = *((row + 4) as *const u32); if v != u32::MAX { r = v; } break; }
+            row = *((row + 8) as *const usize);
+        }
+    }
+    ASKED.with(|x| x.set(name));
+    match more().iter().find(|m| m.0 == name) {
+        Some(m) => { log(&format!("room for {}: {r} + {}", m.2, m.1)); r + m.1 }
+        None => { if study_room() { log(&format!("room {name:08x}: {r}, usual {usual}")); } r }
+    }
+}
+// study: all pools of the game (constructor 0x16CBE00: pool, places, bytes of one) with the name their size was asked for; says when one gets nearly full
+thread_local! { static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+static POOLS: std::sync::Mutex<Vec<(usize, u32, u32)>> = std::sync::Mutex::new(Vec::new());
+static POOL_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn pool(this: usize, places: u32, size: u32, d: usize) -> usize {
+    if let Ok(mut l) = POOLS.lock() { l.retain(|x| x.0 != this); l.push((this, ASKED.with(|x| x.replace(0)), 0)); }
+    let go: extern "system" fn(usize, u32, u32, usize) -> usize = std::mem::transmute(POOL_ON.load(Relaxed));
+    go(this, places, size, d)
+}
+fn guard() {
+    loop {
+        if let Ok(mut l) = POOLS.lock() {
+            for x in l.iter_mut() {
+                let Some([size, places, used]) = get::<[u32; 3]>(x.0 + 8) else { continue };
+                if places == 0 || used > places { continue; }
+                let p = used * 100 / places.max(1);
+                let step = if used == places { 100 } else if p >= 95 { 95 } else if p >= 80 { 80 } else { 0 };
+                if step > x.2 && places > 4 { log(&format!("pool #{:08x}: {used} of {places} ({size:x} bytes each)", x.1)); x.2 = step; }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+fn study_room() -> bool { static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *S.get_or_init(|| here().join("vdlc_rooms_log.txt").exists()) }
+// The level is a list of files; for each the game asks whether to keep it. vdlc_level.txt: one piece of a path per line, files with it are left out; ! in front keeps a file all the same
+static ASKED_FOR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+fn study_level() -> bool { static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *S.get_or_init(|| here().join("vdlc_level_log.txt").exists()) }
+static KEEP_ON: AtomicUsize = AtomicUsize::new(0);
+static LEFT_OUT: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn keep_file(path: usize) -> u64 {
+    static WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let words = WORDS.get_or_init(|| std::fs::read_to_string(here().join("vdlc_level.txt")).unwrap_or_default().lines().map(|l| l.trim().to_lowercase()).filter(|l| l.len() > 3 && !l.starts_with('#')).collect());
+    if !words.is_empty() {
+        let name = cstr(path).to_lowercase();
+        if study_level() { if let Ok(mut l) = ASKED_FOR.lock() { l.push_str(&name); l.push('\n'); if l.len() % 7 == 0 || name.contains("dlc") || l.len() > 200_000 { let _ = std::fs::write(here().join("vdlc_level_asked.txt"), l.as_bytes()); } } }
+        if words.iter().any(|w| !w.starts_with('!') && name.contains(w.as_str())) && !words.iter().any(|w| w.starts_with('!') && name.contains(&w[1..])) {
+            LEFT_OUT.fetch_add(1, Relaxed);
+            return 0;
+        }
+    }
+    let go: unsafe extern "system" fn(usize) -> u64 = std::mem::transmute(KEEP_ON.load(Relaxed));
+    go(path)
+}
+// After loading the game's script asks for the scenes a player can wake up in (each with its own camera and place in Leonida) and plays one.
+// With vdlc_start.txt present there are none: the player starts where they were saved
+static SCENES_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn scenes(ctx: usize) -> usize {
+    if let Some(r) = get::<usize>(ctx + 8) { if writable(r, 8) { *(r as *mut u64) = 0; } }
+    0
+}
+// While the player's place loads the script shows another place of Leonida from a still camera of its own. In the first minute that camera is not switched on: the picture stays with the player
+static CAMS_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn cams(ctx: usize) -> usize {
+    let args = get::<usize>(ctx).unwrap_or(0);
+    let now = GetTickCount64();
+    let since = PLAYER.load(Relaxed);
+    let on = get::<u32>(args).unwrap_or(0);
+    let start = since == 0 || now < since + 60_000;
+    if start { log(&format!("the script's own camera: {on}, {} s after the player", if since == 0 { 0 } else { (now - since) / 1000 })); }
+    if start && on != 0 && writable(args, 4) { *(args as *mut u32) = 0; }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(CAMS_ON.load(Relaxed));
+    go(ctx)
+}
+// The view the script shows for some seconds before it goes to the player: from its loading order until it lets go of the place, the end of the black screen is held back
+static VIEW: AtomicUsize = AtomicUsize::new(0);
+static VIEW_ON: AtomicUsize = AtomicUsize::new(0);
+static FREE_ON: AtomicUsize = AtomicUsize::new(0);
+static LIGHT_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn view(ctx: usize) -> usize {
+    let since = PLAYER.load(Relaxed);
+    if since == 0 || GetTickCount64() < since + 60_000 { VIEW.store(1, Relaxed); }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(VIEW_ON.load(Relaxed));
+    go(ctx)
+}
+unsafe extern "system" fn free(ctx: usize) -> usize {
+    VIEW.store(0, Relaxed);
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(FREE_ON.load(Relaxed));
+    go(ctx)
+}
+unsafe extern "system" fn light(ctx: usize) -> usize {
+    if VIEW.load(Relaxed) == 1 { log("the view at the start stays black"); return 0; }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(LIGHT_ON.load(Relaxed));
+    go(ctx)
+}
+// vdlc_off.txt: address (hex) and name of script functions that shall do nothing; a question among them is answered with no
+unsafe extern "system" fn nothing(ctx: usize) -> usize {
+    if let Some(r) = get::<usize>(ctx + 8) { if writable(r, 8) { *(r as *mut u64) = 0; } }
+    0
+}
+unsafe fn off_all(base: usize) {
+    static DUMMY: AtomicUsize = AtomicUsize::new(0);
+    for l in std::fs::read_to_string(here().join("vdlc_off.txt")).unwrap_or_default().lines() {
+        let Some(rva) = l.split_whitespace().next().filter(|_| !l.starts_with('#')).and_then(|x| usize::from_str_radix(x, 16).ok()) else { continue };
+        let b: [u8; 12] = get(base + rva).unwrap_or([0; 12]);
+        let n = [(&[0x56u8, 0x57, 0x48, 0x83, 0xEC][..], 6), (&[0x56, 0x48, 0x83, 0xEC][..], 5), (&[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC][..], 7), (&[0x48, 0x83, 0xEC][..], 4)].iter().find(|(f, _)| b.starts_with(f)).map_or(0, |x| x.1);
+        let r = if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], nothing as *const () as usize, &DUMMY) };
+        log(&format!("off {l}: {r:?}"));
+    }
+}
+// Every icon of the map is made here: manager, style, place -> icon or nothing. vdlc_icons.txt: callers (return address, hex) whose icons are left out
+static ICON_ON: AtomicUsize = AtomicUsize::new(0);
+#[link(name = "ntdll")]
+extern "system" { fn RtlCaptureStackBackTrace(skip: u32, count: u32, out: *mut usize, hash: *mut u32) -> u16; }
+unsafe extern "system" fn icon(this: usize, style: u32, place: usize, d: usize) -> usize {
+    static OUT: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
+    static SEEN: std::sync::Mutex<Vec<(usize, u32)>> = std::sync::Mutex::new(Vec::new());
+    let out = OUT.get_or_init(|| std::fs::read_to_string(here().join("vdlc_icons.txt")).unwrap_or_default().lines().filter(|l| !l.starts_with('#')).filter_map(|l| usize::from_str_radix(l.split_whitespace().next()?, 16).ok()).collect());
+    let mut f = [0usize; 6];
+    let n = RtlCaptureStackBackTrace(0, 6, f.as_mut_ptr(), std::ptr::null_mut()) as usize;
+    let base = BASE.load(Relaxed);
+    let from: Vec<usize> = f[..n].iter().map(|x| x.wrapping_sub(base)).filter(|x| *x < 0xC00_0000).collect();
+    let by = from.first().copied().unwrap_or(0);
+    if let Ok(mut l) = SEEN.lock() { if l.len() < 300 && !l.contains(&(by, style)) { l.push((by, style)); log(&format!("icon {style:08x} from {from:x?}")); } }
+    if from.iter().any(|x| out.contains(x)) { return 0; }
+    let go: extern "system" fn(usize, u32, usize, usize) -> usize = std::mem::transmute(ICON_ON.load(Relaxed));
+    go(this, style, place, d)
+}
+// ---- STUDY: which script functions the game's own scripts call while it starts (vdlc_spy.txt present) ----
+const SPIED: usize = 109;
+static SPY_ON: [AtomicUsize; SPIED] = [const { AtomicUsize::new(0) }; SPIED];
+static SPY_N: [AtomicUsize; SPIED] = [const { AtomicUsize::new(0) }; SPIED];
+static SPY: [(usize, &str, &[u8]); SPIED] = [
+    (0x3ccd830, "CAMERA::ALLOW_MOTION_BLUR_DECAY", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccd8e0, "CAMERA::ATTACH_CAM_TO_ENTITY", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x3ccd950, "CAMERA::ATTACH_CAM_TO_PED_BONE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x58]),
+    (0x3ccfe80, "CAMERA::CREATE_CAMERA", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccfee0, "CAMERA::CREATE_CAMERA_WITH_PARAMS", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x58]),
+    (0x3cd00e0, "CAMERA::DESTROY_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd0130, "CAMERA::DETACH_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd5500, "CAMERA::POINT_CAM_AT_COORD", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3cd5560, "CAMERA::POINT_CAM_AT_ENTITY", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x3cd55d0, "CAMERA::POINT_CAM_AT_PED_BONE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x58]),
+    (0x3cd64a0, "CAMERA::SET_CAM_ACTIVE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6440, "CAMERA::SET_CAM_ACTIVE_WITH_INTERP", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd64f0, "CAMERA::SET_CAM_CONTROLS_MINI_MAP_HEADING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6540, "CAMERA::SET_CAM_COORD", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3cd65a0, "CAMERA::SET_CAM_FAR_CLIP", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6640, "CAMERA::SET_CAM_FOV", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6690, "CAMERA::SET_CAM_MOTION_BLUR_STRENGTH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd66e0, "CAMERA::SET_CAM_NEAR_CLIP", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd67e0, "CAMERA::SET_CAM_ROT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x44621c0, "CAMERA::SET_CAM_SPLINE_SMOOTHING_STYLE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd68a0, "CAMERA::SET_CINEMATIC_CAM_SHAKE_AMPLITUDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd7460, "CAMERA::SET_FOLLOW_PED_CAM_VIEW_MODE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3c153a0, "CAMERA::SET_GAMEPLAY_CAM_MAX_MOTION_BLUR_STRENGTH_THIS_UPDATE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd74b0, "CAMERA::SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8d50, "CAMERA::SHAKE_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8df0, "CAMERA::SHAKE_GAMEPLAY_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8e40, "CAMERA::SHAKE_SCRIPT_GLOBAL", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9240, "CAMERA::STOP_CAM_POINTING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9290, "CAMERA::STOP_CAM_SHAKING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd92e0, "CAMERA::STOP_CINEMATIC_CAM_SHAKING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9330, "CAMERA::STOP_CODE_GAMEPLAY_HINT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9380, "CAMERA::STOP_GAMEPLAY_CAM_SHAKING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9430, "CAMERA::STOP_RENDERING_SCRIPT_CAMS_USING_CATCH_UP", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9490, "CAMERA::STOP_SCRIPT_GLOBAL_SHAKING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccd9d0, "CAMERA::_CAM_ATTACH_TO_ENTITY_AT_CURRENT_POSITION", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3ccda30, "CAMERA::_CAM_ATTACH_TO_ENTITY_OFFSET", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x3ccdb70, "CAMERA::_CAM_SET_GAMEPLAY_HEADING_AND_PITCH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccdbd0, "CAMERA::_CAM_SET_GAMEPLAY_RELATIVE_HEADING_AND_PITCH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccdc30, "CAMERA::_CAM_SET_GAMEPLAY_WORLD_HEADING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccdc90, "CAMERA::_CAM_SET_SCRIPTED_SCENE_MODE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3ccdce0, "CAMERA::_CAM_SET_VIEW_MODE_LOCKED", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cce0d0, "CAMERA::_CLEAR_CAM_DOF_PARAMS", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cce2b0, "CAMERA::_CLEAR_FOLLOW_PED_CAM_VIEW_MODE", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3212b70, "CAMERA::_CREATE_CAMERA_DATA_REQUEST", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212cb0, "CAMERA::_CREATE_CAMERA_POI", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212b20, "CAMERA::_CREATE_CAMERA_VIEW_MODE_OVERRIDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212ad0, "CAMERA::_CREATE_CUSTOM_CAMERA_REQUEST", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212bc0, "CAMERA::_CREATE_GAMEPLAY_HINT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212c60, "CAMERA::_CREATE_LETTER_BOX_REQUEST", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3212a30, "CAMERA::_CREATE_PHOTO_MODE_CAMERA", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x32129e0, "CAMERA::_CREATE_SCRIPTED_SHOT_LOCATION", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd0020, "CAMERA::_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd0180, "CAMERA::_DISABLE_CAM_ATTACHMENT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cda780, "CAMERA::_DISPATCH_CAMERA_RESET", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd0890, "CAMERA::_FORCE_CINEMATIC_CAM_RENDERING", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd08f0, "CAMERA::_FORCE_CINEMATIC_VEHICLE_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd0940, "CAMERA::_FORCE_GAMEPLAY_CAM_HEADING_LIMITS", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd38f0, "CAMERA::_INITIATE_SCREEN_FADE_OUT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x3cd4c30, "CAMERA::_LOAD_CAMERA_DATA_DICT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x44609c0, "CAMERA::_OVERRIDE_GAMEPLAY_CAM_HEADING_AND_PITCH_AFTER_SWITCH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4460a60, "CAMERA::_OVERRIDE_NEXT_GAMEPLAY_CAM_HEADING_AND_PITCH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd58a0, "CAMERA::_REGISTER_HEADSHOT_EXECUTE_SLOWCAM_PED", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3cd6250, "CAMERA::_RESET_GAMEPLAY_CAM_HEADING", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3cd6210, "CAMERA::_RESET_GAMEPLAY_CAM_HEADING_AND_PITCH", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3c11de0, "CAMERA::_RESET_GAMEPLAY_CAM_MOTION_BLUR_SCALE", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3cd6290, "CAMERA::_RESET_GAMEPLAY_CAM_PITCH", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3cd6350, "CAMERA::_REVOKE_SCREEN_FADE_OUT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6850, "CAMERA::_SET_CAMERA_AIM_ZOOM_BLEND", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd65f0, "CAMERA::_SET_CAM_FOCUS_DISTANCE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6b10, "CAMERA::_SET_CUSTOM_CAM_DOF_PARAMS", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd6bb0, "CAMERA::_SET_DIRECTOR_HINT_PED", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3cd7500, "CAMERA::_SET_GAMEPLAY_DIRECTOR_FLAG", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd7550, "CAMERA::_SET_GAMEPLAY_DIRECTOR_SHAKE_AMPLITUDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd76e0, "CAMERA::_SET_LENS_MODEL_OF_CAM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd7730, "CAMERA::_SET_LOOK_SENSITIVITY_SCALE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd88b0, "CAMERA::_SET_SCRIPTED_CAM_FLAG", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8860, "CAMERA::_SET_SCRIPT_GLOBAL_SHAKE_AMPLITUDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8af0, "CAMERA::_SET_VEHICLE_CAM_OVERRIDE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd8c10, "CAMERA::_SET_VIEW_MODE_FIRST_PERSON", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd93d0, "CAMERA::_STOP_RENDERING_SCRIPT_CAMS_USING_BLEND", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd9730, "CAMERA::_TRIGGER_CINEMATIC_CAM_EXIT", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3cd9770, "CAMERA::_TRIGGER_GAMEPLAY_CAM_RESET", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3cd9a40, "CAMERA::_UNFLAG_HEADSHOT_EXECUTE_SLOWCAM_PED", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x3cd9b40, "CAMERA::_UNLOAD_CAMERA_DATA_DICT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3c0edd0, "GRAPHICS::ANIMPOSTFX_IS_PRELOADING_BY_STACKHASH", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4bd8430, "PED::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x4509330, "PLAYER::START_PLAYER_TELEPORT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x58]),
+    (0x45093d0, "PLAYER::STOP_PLAYER_TELEPORT", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x450ac70, "PLAYER::UPDATE_PLAYER_TELEPORT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x44fc690, "PLAYER::_ALTER_PLAYER_ACTION_SET_HELP_TEXT", &[0x56, 0x48, 0x83, 0xec, 0x50]),
+    (0x45092d0, "PLAYER::_START_PLAYER_SWITCH_SCENE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4460930, "SCRIPT::SET_NO_LOADING_SCREEN", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4462b40, "SCRIPT::SHUTDOWN_LOADING_SCREEN", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x445c750, "STREAMING::CLEAR_FOCUS", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x44607c0, "STREAMING::LOAD_SCENE_START", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x4460840, "STREAMING::LOAD_SCENE_START_SPHERE", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x44608b0, "STREAMING::LOAD_SCENE_STOP", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x44608f0, "STREAMING::NEW_LOAD_SCENE_STOP", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x446a1c0, "STREAMING::SET_FOCUS_ENTITY", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x446a220, "STREAMING::SET_FOCUS_POS_AND_VEL", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48]),
+    (0x44626d0, "STREAMING::SET_PLAYER_SWITCH_ESTABLISHING_SHOT", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4462720, "STREAMING::SET_PLAYER_SWITCH_OUTRO", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x58]),
+    (0x4464e70, "STREAMING::STOP_PLAYER_SWITCH", &[0x56, 0x48, 0x83, 0xec, 0x20]),
+    (0x3c07090, "STREAMING::_DELETE_FOCUS_FRUSTUM", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3c07040, "STREAMING::_DELETE_FOCUS_FRUSTUM_AFTER_TIME", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x4460b70, "STREAMING::_PREFETCH_PLAYER_SWITCH_AREA", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x4a953e0, "STREAMING::_SETUP_STREAMING_FOCUS", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+    (0x4462f30, "STREAMING::_START_PLAYER_SWITCH_LONG", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28]),
+    (0x3cd91e0, "STREAMING::_START_UNLOADING_GUID_ASSET", &[0x56, 0x57, 0x48, 0x83, 0xec, 0x38]),
+];
+thread_local! { static ME: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+unsafe extern "system" fn spy<const K: usize>(ctx: usize) -> usize {
+    let n = SPY_N[K].fetch_add(1, Relaxed);
+    if n < 4 {
+        let (args, count) = (ptr(ctx + 8).map_or(0, |_| get::<usize>(ctx).unwrap_or(0)), 6usize);
+        let show: Vec<String> = (0..count).filter_map(|k| get::<u64>(args + 8 * k)).map(|v| {
+            let (a, b) = (f32::from_bits(v as u32), f32::from_bits((v >> 32) as u32));
+            let real = |x: f32| x.abs() > 1e-3 && x.abs() < 1e5;
+            if real(a) || real(b) { format!("{a:.2}/{b:.2}") } else { format!("{v:x}") }
+        }).collect();
+        log(&format!("SPY {} {} script {:x} ({})", GetTickCount64() % 10_000_000, SPY[K].1, ME.with(|m| m.get()), show.join(", ")));
+    }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(SPY_ON[K].load(Relaxed));
+    go(ctx)
+}
+unsafe fn spy_all(base: usize) {
+    let to: [usize; SPIED] = [spy::<0> as *const () as usize, spy::<1> as *const () as usize, spy::<2> as *const () as usize, spy::<3> as *const () as usize, spy::<4> as *const () as usize, spy::<5> as *const () as usize, spy::<6> as *const () as usize, spy::<7> as *const () as usize, spy::<8> as *const () as usize, spy::<9> as *const () as usize, spy::<10> as *const () as usize, spy::<11> as *const () as usize, spy::<12> as *const () as usize, spy::<13> as *const () as usize, spy::<14> as *const () as usize, spy::<15> as *const () as usize, spy::<16> as *const () as usize, spy::<17> as *const () as usize, spy::<18> as *const () as usize, spy::<19> as *const () as usize, spy::<20> as *const () as usize, spy::<21> as *const () as usize, spy::<22> as *const () as usize, spy::<23> as *const () as usize, spy::<24> as *const () as usize, spy::<25> as *const () as usize, spy::<26> as *const () as usize, spy::<27> as *const () as usize, spy::<28> as *const () as usize, spy::<29> as *const () as usize, spy::<30> as *const () as usize, spy::<31> as *const () as usize, spy::<32> as *const () as usize, spy::<33> as *const () as usize, spy::<34> as *const () as usize, spy::<35> as *const () as usize, spy::<36> as *const () as usize, spy::<37> as *const () as usize, spy::<38> as *const () as usize, spy::<39> as *const () as usize, spy::<40> as *const () as usize, spy::<41> as *const () as usize, spy::<42> as *const () as usize, spy::<43> as *const () as usize, spy::<44> as *const () as usize, spy::<45> as *const () as usize, spy::<46> as *const () as usize, spy::<47> as *const () as usize, spy::<48> as *const () as usize, spy::<49> as *const () as usize, spy::<50> as *const () as usize, spy::<51> as *const () as usize, spy::<52> as *const () as usize, spy::<53> as *const () as usize, spy::<54> as *const () as usize, spy::<55> as *const () as usize, spy::<56> as *const () as usize, spy::<57> as *const () as usize, spy::<58> as *const () as usize, spy::<59> as *const () as usize, spy::<60> as *const () as usize, spy::<61> as *const () as usize, spy::<62> as *const () as usize, spy::<63> as *const () as usize, spy::<64> as *const () as usize, spy::<65> as *const () as usize, spy::<66> as *const () as usize, spy::<67> as *const () as usize, spy::<68> as *const () as usize, spy::<69> as *const () as usize, spy::<70> as *const () as usize, spy::<71> as *const () as usize, spy::<72> as *const () as usize, spy::<73> as *const () as usize, spy::<74> as *const () as usize, spy::<75> as *const () as usize, spy::<76> as *const () as usize, spy::<77> as *const () as usize, spy::<78> as *const () as usize, spy::<79> as *const () as usize, spy::<80> as *const () as usize, spy::<81> as *const () as usize, spy::<82> as *const () as usize, spy::<83> as *const () as usize, spy::<84> as *const () as usize, spy::<85> as *const () as usize, spy::<86> as *const () as usize, spy::<87> as *const () as usize, spy::<88> as *const () as usize, spy::<89> as *const () as usize, spy::<90> as *const () as usize, spy::<91> as *const () as usize, spy::<92> as *const () as usize, spy::<93> as *const () as usize, spy::<94> as *const () as usize, spy::<95> as *const () as usize, spy::<96> as *const () as usize, spy::<97> as *const () as usize, spy::<98> as *const () as usize, spy::<99> as *const () as usize, spy::<100> as *const () as usize, spy::<101> as *const () as usize, spy::<102> as *const () as usize, spy::<103> as *const () as usize, spy::<104> as *const () as usize, spy::<105> as *const () as usize, spy::<106> as *const () as usize, spy::<107> as *const () as usize, spy::<108> as *const () as usize];
+    for k in 0..SPIED {
+        if let Err(e) = lead(base, SPY[k].0, SPY[k].2, to[k], &SPY_ON[k]) { log(&format!("spy {}: {e}", SPY[k].1)); }
+    }
+}
+// With vdlc_quiet.txt present the game's own switches for its random people and vehicles are off (vehicles and people made by scripts are not touched)
+/// Marks every place of the map as visited, a point every `step` metres. false: the map is not ready
+unsafe fn reveal(step: f32) -> bool {
+    let fog = ptr(BASE.load(Relaxed) + 0x7BC_7EA8).unwrap_or(0);
+    let (list, count) = (get::<usize>(fog + 0x120).unwrap_or(0), get::<u32>(fog + 0x128).unwrap_or(0));
+    let Some(zone) = (0..count.min(64) as usize).filter_map(|k| ptr(list + 8 * k)).find_map(|n| get::<u32>(n)) else { return false };
+    let (mut n, from) = (0, GetTickCount64());
+    // the sea far out in wide steps, the game's own land in fine ones (its areas are small there)
+    for (x0, y0, x1, y1, step) in [(-20000.0f32, -20000.0f32, 20000.0, 20000.0, 4.0 * step), (-13400.0, -9800.0, 5200.0, 11300.0, step)] {
+        let mut y = y0;
+        while y <= y1 {
+            let mut x = x0;
+            while x <= x1 { let v = vector(x, y, 0.0); native(0x44C_26C0, &[v[0], v[1], zone as u64]); n += 1; x += step; }
+            y += step;
+        }
+    }
+    log(&format!("{n} places marked as visited in {} ms", GetTickCount64() - from));
+    true
+}
+static FOG: AtomicUsize = AtomicUsize::new(1);
+static FRAME: AtomicU64 = AtomicU64::new(0);
+static PLAYER: AtomicU64 = AtomicU64::new(0); // since when there is a player
+unsafe fn quiet(now: u64) {
+    let since = PLAYER.load(Relaxed);
+    if since == 0 || now < since + 1000 { return; }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| here().join("vdlc_quiet.txt").exists()) { return; }
+    let last = FRAME.load(Relaxed);
+    if now < last + 5 || FRAME.compare_exchange(last, now, Relaxed, Relaxed).is_err() { return; }
+    for each_frame in [0x4BD_8960usize, 0x4BD_B5E0, 0x4BD_BD40, 0x4A9_08C0, 0x4A9_0FD0, 0x4A9_2990] { native(each_frame, &[0, 0]); } // people, people at their places, walkers, parked cars, random cars, cars
+    static KEYS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    for k in KEYS.get_or_init(|| std::fs::read_to_string(here().join("vdlc_keys.txt")).unwrap_or_default().lines().filter(|l| l.starts_with("INPUT_")).map(|l| joaat(l.trim())).collect()) { native(0x4BC_94F0, &[0, *k as u64, 1]); } // controls that do nothing
+    // names on the pause map: the list of its labels is empty
+    if let Some(l) = ptr(BASE.load(Relaxed) + 0x745_72D0).and_then(|p| ptr(p + 0x1_99D0)).and_then(|p| ptr(p + 0x20)) {
+        if get::<u16>(l + 0x90).map_or(false, |n| n > 0 && n < 5000) && writable(l + 0x90, 4) { log(&format!("{} names of the pause map left out", get::<u16>(l + 0x90).unwrap_or(0))); *((l + 0x90) as *mut u16) = 0; }
+    }
+    static SEEN: AtomicUsize = AtomicUsize::new(0);
+    if SEEN.load(Relaxed) == 0 && now > since + 12_000 { SEEN.store(1, Relaxed); if !reveal(50.0) { log("the map was not ready to be marked"); } }
+    static SLOW: AtomicU64 = AtomicU64::new(0);
+    if now > SLOW.load(Relaxed) + 2000 {
+        SLOW.store(now, Relaxed);
+        native(0x44C_2820, &[FOG.load(Relaxed) as u64]); // no fog over places not visited yet
+        for no in [0x4A9_0F80usize, 0x4A9_0F30, 0x4BD_5F60] { native(no, &[0, 0]); } // trains, boats, police
+    }
+}
 static TICK_ON: AtomicUsize = AtomicUsize::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
 #[link(name = "kernel32")]
-extern "system" { fn GetTickCount64() -> u64; }
+extern "system" { fn GetTickCount64() -> u64; fn GetCurrentThreadId() -> u32; }
 unsafe extern "system" fn tick(thread: usize, b: usize, c: usize, d: usize) -> usize {
+    ME.with(|m| m.set(get::<u32>(thread + 0xC).unwrap_or(0)));
     let now = GetTickCount64();
     let last = LAST.load(Relaxed);
     if now > last + 200 && *((thread + 0x10) as *const u8) == 1 && LAST.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
         let slots: usize;
         std::arch::asm!("mov {}, gs:[0x58]", out(reg) slots, options(nostack, readonly));
         let slot = *(slots as *const usize);
+        static SEEN: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
+        if here().join("vdlc_threads_log.txt").exists() { if let Ok(mut l) = SEEN.lock() {
+            let me = (GetCurrentThreadId(), get::<u32>(thread + 0xC).unwrap_or(0));
+            if !l.contains(&me) && l.len() < 400 { l.push(me); log(&format!("script {:x} (words {:x?}) on thread {}", me.1, get::<[u32; 8]>(thread + 8), me.0)); }
+        } }
         if slot != 0 && get::<u32>(slot + 0x1454).map_or(false, |x| x != u32::MAX) { hand(); }
+    }
+    if *((thread + 0x10) as *const u8) == 1 {
+        quiet(now);
     }
     let go: extern "system" fn(usize, usize, usize, usize) -> usize = std::mem::transmute(TICK_ON.load(Relaxed));
     go(thread, b, c, d)
@@ -498,6 +868,10 @@ pass_on! {
     XInputGetKeystroke GET_KEYSTROKE (user, reserved, what);
 }
 
+const ROOM_FIRST: &[u8] = &[0x85, 0xD2, 0x74, 0x2A, 0x41, 0x89, 0xD2, 0x44];
+const PUSHES_POOL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
+const ICON_FIRST: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
+const KEEP_FIRST: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28];
 const PUSHES: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
 const PUSHES4: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 fn run() {
@@ -506,6 +880,9 @@ fn run() {
     BASE.store(base, Relaxed);
     unsafe {
         for (name, rva, first, to, on) in [
+            ("room", 0x50C_EF40, ROOM_FIRST, room_for as *const () as usize, &ROOM_ON),
+            ("pool", 0x16C_BE00, PUSHES_POOL, pool as *const () as usize, &POOL_ON),
+            ("level", 0x535_25C0, KEEP_FIRST, keep_file as *const () as usize, &KEEP_ON),
             ("package", 0xFC_2540usize, PUSHES, pack as *const () as usize, &PACK_ON),
             ("signature", 0x28C_E530, &[0x56, 0x48, 0x83, 0xEC, 0x20], signed as *const () as usize, &SIGNED_ON),
             ("rows", 0x3E5_BA20, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], rows as *const () as usize, &ROWS_ON),
@@ -514,6 +891,7 @@ fn run() {
             ("setup", 0x275_9710, PUSHES, setup as *const () as usize, &SETUP_ON),
             ("tick", 0x3DE_2550, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], tick as *const () as usize, &TICK_ON),
         ] {
+            if name == "pool" { if !here().join("vdlc_pools_log.txt").exists() { continue; } std::thread::spawn(guard); }
             if name == "rows" && !study() { continue; } // only for study
             let mut r = Err("");
             for _ in 0..400 {
@@ -523,6 +901,20 @@ fn run() {
             }
             log(&format!("watch {name}: {r:?}"));
         }
+        off_all(base);
+        if here().join("vdlc_icons.txt").exists() { log(&format!("icons: {:?}", lead(base, 0xC1_C150, ICON_FIRST, icon as *const () as usize, &ICON_ON))); }
+        if here().join("vdlc_start.txt").exists() {
+            let r = lead(base, 0x3C1_9150, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28], scenes as *const () as usize, &SCENES_ON);
+            log(&format!("no scenes at the start: {r:?}"));
+            let r = lead(base, 0x3CD_5EE0, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x38], cams as *const () as usize, &CAMS_ON);
+            log(&format!("no camera at the start: {r:?}"));
+            for (rva, first, to, on) in [
+                (0x446_07C0usize, &[0x56u8, 0x57, 0x48, 0x83, 0xEC, 0x48][..], view as *const () as usize, &VIEW_ON),
+                (0x445_C750, &[0x56, 0x48, 0x83, 0xEC, 0x20][..], free as *const () as usize, &FREE_ON),
+                (0x3CD_6350, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28][..], light as *const () as usize, &LIGHT_ON),
+            ] { log(&format!("start view: {:?}", lead(base, rva, first, to, on))); }
+        }
+        if here().join("vdlc_spy.txt").exists() { spy_all(base); }
     }
 }
 #[no_mangle]

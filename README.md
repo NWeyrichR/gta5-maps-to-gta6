@@ -12,7 +12,7 @@ It runs through **VODKA 0.4.13 / VISE 0.9.5**, on game build **1.0.2.1**.
 |---|---|
 | North Yankton | works, as an island at sea; details below |
 | [Sandy Shores and the Alamo Sea](docs/SANDY-SHORES.md) | works: town, lake, Grapeseed, Mount Chiliad and Paleto Bay as [the game's own map files](docs/NATIVE-MAP.md), lights, traffic, pause map, challenges |
-| [San Andreas (GTA SA)](docs/SAN-ANDREAS.md) | in progress since 2026-12-27, replaces the V maps: loads as [a real DLC pack, without VISE](docs/DLC-PACKS.md); Grove Street stands in the game |
+| [San Andreas (GTA SA)](docs/SAN-ANDREAS.md) | in progress since 2026-12-27, replaces the V maps: loads as [a real DLC pack, without VISE](docs/DLC-PACKS.md); the whole map, its collision and lamps load |
 | [Los Santos](docs/WHOLE-MAP.md) | in progress: the city itself is in (beach, west, centre, airport, port, Hollywood, industrial area, San Pedro); hills, the rest of the country and joining it with the north are still to come |
 
 The guides in `docs` use North Yankton as the worked example.
@@ -59,6 +59,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [GTA VI file formats](docs/FORMATS.md): RSC8, drawables, textures, collision, types
 - [How the game and VISE behave](docs/GAME-AND-VISE.md): limits, functions, crashes and addresses
 - [A map as a real DLC pack, without VISE](docs/DLC-PACKS.md): the game's own DLC list, step by step, and what fails
+- [An empty world for another map](docs/QUIET-WORLD.md): no Leonida, people, traffic, phone, messages, fog, names or icons
 - [Starting the game without its own map](docs/LEVEL.md): what a level is made of, and how Leonida is left out
 - [Static collision](docs/STATIC-COLLISION.md): GTA V's own ground, surfaces and marks in the game's own list
 - [Ladders](docs/LADDERS.md): climbing with GTA VI's animation
