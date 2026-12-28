@@ -1,5 +1,6 @@
 //! vdlc: study of the DLC loader that GTA VI (1.0.2.1) still has from GTA V.
 //! Writes what the game opens as a package or as DLC to vdlc.log and copies the headers and lists to the folder in vdlc.txt.
+mod names;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -479,6 +480,8 @@ unsafe fn hand() {
                     log(&format!("script {id:x} {:x} '{}'", r[0], cstr(r[0] as usize)));
                 }
             }
+            // hit: this many points less, as a script does it; asks first how many there are
+            (Some("hit"), [n]) => { let h = native(0x3C0_9F50, &[me[0], me[1]])[0] as i32; native(0x3C1_3BE0, &[me[0], me[1], (h - *n as i32).max(0) as u32 as u64, 0, 0, 0]); log(&format!("health {h} -> {}", native(0x3C0_9F50, &[me[0], me[1]])[0] as i32)); }
             (Some("fog"), [on]) => FOG.store((*on == 0.0) as usize, Relaxed),
             (Some("kill"), [id]) => { native(0x446_8B10, &[*id as u64]); }
             (Some("reveal"), [step]) => { reveal(*step); }
@@ -623,6 +626,16 @@ unsafe extern "system" fn light(ctx: usize) -> usize {
 // vdlc_newgame_at.txt "x y z heading": the player goes there instead, by the game's own teleport; then the loading picture and the dark end. The story goes on waiting, so no scene and no mission start
 static DARK_ON: AtomicUsize = AtomicUsize::new(0);
 static DARK: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new()); // who made the screen dark: only the same number ends it
+// 0x3DDC2B0 closes one of the engine's curtains: time, stay closed, colour of the four corners, curtain, 0. After a death the game goes on only when the screen is dark,
+// so the curtain does close, but in a colour one can see through
+static CURTAIN_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn curtain(ms: i32, stay: u32, colour: *const u32, which: u32, e: u32) -> usize {
+    let go: extern "system" fn(i32, u32, *const u32, u32, u32) -> usize = std::mem::transmute(CURTAIN_ON.load(Relaxed));
+    let after_death = DEAD.load(Relaxed) + 3000 > GetTickCount64();
+    log(&format!("curtain {which} closes: {ms} ms, stays {stay}, colour {:x?}, after a death {after_death}", get::<[u32; 4]>(colour as usize)));
+    let clear = [0u32; 4];
+    go(ms, stay, if after_death { clear.as_ptr() } else { colour }, which, e)
+}
 unsafe extern "system" fn dark(ctx: usize) -> usize {
     let a = get::<usize>(ctx).unwrap_or(0);
     let id = get::<u32>(a).unwrap_or(0);
@@ -718,6 +731,14 @@ unsafe fn answers(at: usize) -> bool {
     let end = (0..b.len() - 5).find(|&k| b[k] == 0xE9 && at as i64 + k as i64 + 5 + i32::from_le_bytes([b[k + 1], b[k + 2], b[k + 3], b[k + 4]]) as i64 == BASE.load(Relaxed) as i64 + 0x4D9_DAB0).unwrap_or(0);
     b[..end].windows(4).any(|w| w == [0x48, 0x8B, 0x4E, 0x08])
 }
+// MAP::BLIP_ADD_FOR_COORDS: off for the game's scripts, open for our own icons (names.rs)
+static BLIP_ON: AtomicUsize = AtomicUsize::new(0);
+thread_local! { static OUR_ICON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+unsafe extern "system" fn blip(ctx: usize) -> usize {
+    if !OUR_ICON.with(|x| x.get()) { return nothing(ctx); }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(BLIP_ON.load(Relaxed));
+    go(ctx)
+}
 unsafe fn off_all(base: usize) {
     static DUMMY: AtomicUsize = AtomicUsize::new(0);
     for l in std::fs::read_to_string(here().join("vdlc_off.txt")).unwrap_or_default().lines() {
@@ -725,7 +746,7 @@ unsafe fn off_all(base: usize) {
         let b: [u8; 12] = get(base + rva).unwrap_or([0; 12]);
         let n = [(&[0x56u8, 0x57, 0x48, 0x83, 0xEC][..], 6), (&[0x56, 0x48, 0x83, 0xEC][..], 5), (&[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC][..], 7), (&[0x48, 0x83, 0xEC][..], 4)].iter().find(|(f, _)| b.starts_with(f)).map_or(0, |x| x.1);
         let answer = answers(base + rva);
-        let r = if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], if answer { nothing as *const () as usize } else { silent as *const () as usize }, &DUMMY) };
+        let r = if rva == 0x44B_BFE0 && n >= 5 { lead(base, rva, &b[..n], blip as *const () as usize, &BLIP_ON) } else if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], if answer { nothing as *const () as usize } else { silent as *const () as usize }, &DUMMY) };
         log(&format!("off {l}: {r:?}{}", if answer { "" } else { ", no answer" }));
     }
 }
@@ -916,9 +937,7 @@ unsafe fn quiet(now: u64) {
     static KEYS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     for k in KEYS.get_or_init(|| std::fs::read_to_string(here().join("vdlc_keys.txt")).unwrap_or_default().lines().filter(|l| l.starts_with("INPUT_")).map(|l| joaat(l.trim())).collect()) { native(0x4BC_94F0, &[0, *k as u64, 1]); } // controls that do nothing
     // names on the pause map: the list of its labels is empty
-    if let Some(l) = ptr(BASE.load(Relaxed) + 0x745_72D0).and_then(|p| ptr(p + 0x1_99D0)).and_then(|p| ptr(p + 0x20)) {
-        if get::<u16>(l + 0x90).map_or(false, |n| n > 0 && n < 5000) && writable(l + 0x90, 4) { log(&format!("{} names of the pause map left out", get::<u16>(l + 0x90).unwrap_or(0))); *((l + 0x90) as *mut u16) = 0; }
-    }
+    names::labels();
     static SEEN: AtomicUsize = AtomicUsize::new(0);
     if SEEN.load(Relaxed) == 0 && now > since + 12_000 { SEEN.store(1, Relaxed); if !reveal(50.0) { log("the map was not ready to be marked"); } }
     static SLOW: AtomicU64 = AtomicU64::new(0);
@@ -928,12 +947,133 @@ unsafe fn quiet(now: u64) {
         for no in [0x4A9_0F80usize, 0x4A9_0F30, 0x4BD_5F60] { native(no, &[0, 0]); } // trains, boats, police
     }
 }
+// ---- NO DEATH BEYOND THE BORDER, NO WEAR OF VEHICLES THERE, NO DEATH CAMERA (from the first project, plugin/vc2vi_map and vc2vi_death.luau; docs/NATIVE-MAP.md, LEVEL.md, DEATH-AND-CAMERAS.md) ----
+// 0x4BC3070 goes through a list of effects on an entity; the border's has the kind 0x5595784F and kills after 61 s outside. Any other death goes on
+static DEADLY_ON: AtomicUsize = AtomicUsize::new(0);
+static BORDER_SEEN: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn deadly(a: usize, who: usize, list: usize) {
+    let n = get::<u32>(list + 0x1C).unwrap_or(0) as usize;
+    let border = (0..n.min(64)).any(|k| {
+        let e = list + 0x20 + k * 0x78;
+        get::<u32>(e + 0x1C) == Some(0x5595_784F) && get::<u8>(e + 0x70).is_some_and(|f| f & 1 != 0) && get::<usize>(e + 0x38).and_then(|d| get::<u8>(d + 0xC0)).is_some_and(|f| f & 4 != 0)
+    });
+    if here_study() { for k in 0..n.min(64) {
+        let e = list + 0x20 + k * 0x78;
+        if get::<u8>(e + 0x70).is_some_and(|f| f & 1 != 0) && get::<usize>(e + 0x38).and_then(|d| get::<u8>(d + 0xC0)).is_some_and(|f| f & 4 != 0) {
+            log(&format!("DEADLY {} kind {:x} entry {k} of {n} def {:x?}", GetTickCount64() % 10_000_000, get::<u32>(e + 0x1C).unwrap_or(0), get::<usize>(e + 0x38).and_then(|d| get::<[u32; 6]>(d))));
+        }
+    } }
+    if border { if BORDER_SEEN.fetch_add(1, Relaxed) == 0 { log("the border wanted to kill and was stopped"); } return; }
+    let go: extern "system" fn(usize, usize, usize) = std::mem::transmute(DEADLY_ON.load(Relaxed));
+    go(a, who, list)
+}
+// 0x10DAD80 starts an effect on a being and takes its health in the same step, before 0x4BC3070 is asked. +0x194 = kind. For beings that are not to be touched the game
+// itself leaves here with 0; the border's effect does the same now
+static EFFECT_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn effect(who: usize, a: usize, b: usize) -> f32 {
+    let kind = get::<u32>(who + 0x194).unwrap_or(0);
+    if here_study() { log(&format!("EFFECT {} kind {kind:x}", GetTickCount64() % 10_000_000)); }
+    if kind == 0x5595_784F { if BORDER_SEEN.fetch_add(1, Relaxed) == 0 { log("the border's effect was not started"); } return 0.0; }
+    let go: extern "system" fn(usize, usize, usize) -> f32 = std::mem::transmute(EFFECT_ON.load(Relaxed));
+    go(who, a, b)
+}
+// STUDY (vdlc_deaths_log.txt): 0xB4AF30 writes the state of a being, 5 and 6 are dead. Who ordered it?
+fn here_study() -> bool { static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ON.get_or_init(|| here().join("vdlc_deaths_log.txt").exists()) }
+static STATE_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn state(id: u32, to: u8) -> usize {
+    if to >= 5 {
+        let mut f = [0usize; 24];
+        let n = RtlCaptureStackBackTrace(0, 24, f.as_mut_ptr(), std::ptr::null_mut()) as usize;
+        let from: Vec<usize> = f[..n].iter().map(|x| x.wrapping_sub(BASE.load(Relaxed))).filter(|x| *x < 0xC00_0000).collect();
+        log(&format!("DEATH {} id {id:x} state {to} from {from:x?}", GetTickCount64() % 10_000_000));
+    }
+    let go: extern "system" fn(u32, u8) -> usize = std::mem::transmute(STATE_ON.load(Relaxed));
+    go(id, to)
+}
+// 0x2529B0 turns an event into damage of one part of a vehicle; the border's event has these four values. Scale 0 is the function's own way for "no damage"
+static WEAR_ON: AtomicUsize = AtomicUsize::new(0);
+static WORN: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn wear(a: usize, scale: f32, event: usize, part: usize, out: usize) {
+    let at = |o: usize| ((event + o) as *const u32).read_unaligned();
+    let border = at(0x1328) == 0x402A_95E0 && at(0x180C) == 8 && at(0x1800) == 200f32.to_bits() && at(0x1804) == (-1f32).to_bits();
+    if border && WORN.fetch_add(1, Relaxed) == 0 { log("the border wanted to break a vehicle and was stopped"); }
+    let go: extern "system" fn(usize, f32, usize, usize, usize) = std::mem::transmute(WEAR_ON.load(Relaxed));
+    go(a, if border { 0.0 } else { scale }, event, part, out)
+}
+// The game itself gets the player up at the same place after a death. Only the look of death goes: red picture, slow time, black screen.
+// Waking the ped ourselves (RESURRECT_PED, NETWORK_RESURRECT_LOCAL_PLAYER) froze the game: both wait for the ped's movement and for the physics, which wait for the scripts
+/// The plate with the name of the place above the minimap (Leonida's towns, its ocean): each name is a part of a script area (docs/NAME-PLATE.md). Type 9 is the plate; as type 3 it shows nothing
+unsafe fn no_plates(now: u64) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static ALL: AtomicUsize = AtomicUsize::new(0);
+    let since = PLAYER.load(Relaxed);
+    if since == 0 || now < NEXT.load(Relaxed) || !here().join("vdlc_quiet.txt").exists() { return; }
+    NEXT.store(now + 5000, Relaxed);
+    let base = BASE.load(Relaxed);
+    let (Some(table), room) = (ptr(base + 0xAB5_D230), get::<u32>(base + 0xAB5_D228).unwrap_or(0) as usize) else { return };
+    let mut n = 0;
+    for k in 0..room.min(20_000) {
+        let Some([id, area]) = get::<[usize; 2]>(table + 16 * k) else { break };
+        if id as u32 == 0 || area < 0x1_0000 { continue; }
+        let (Some(list), count) = (ptr(area + 0x28), get::<u32>(area + 0x24).unwrap_or(0) as usize) else { continue };
+        for part in (0..count.min(64)).filter_map(|j| ptr(list + 8 * j)) {
+            if get::<usize>(part) == Some(base + 0x653_F780) && get::<u32>(part + 0x20) == Some(9) && !get::<u32>(part + 8).is_some_and(names::ours) && writable(part + 0x20, 4) { *((part + 0x20) as *mut u32) = 3; n += 1; }
+        }
+    }
+    if n > 0 { log(&format!("{} names of places above the minimap left out", ALL.fetch_add(n, Relaxed) + n)); }
+}
+static DEAD: AtomicU64 = AtomicU64::new(0); // last moment at which the player was seen dead
+static CALM_AT: AtomicUsize = AtomicUsize::new(0);
+static CALM_N: AtomicUsize = AtomicUsize::new(0);
+static TICKS: AtomicUsize = AtomicUsize::new(0);
+unsafe fn timed(rva: usize, args: &[u64]) -> [u64; 16] { CALM_N.fetch_add(1, Relaxed); CALM_AT.store(rva, Relaxed); let r = native(rva, args); CALM_AT.store(0, Relaxed); r }
+unsafe fn calm(now: u64) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static STATE: std::sync::Mutex<(u64, [u64; 2], u64, u64, bool)> = std::sync::Mutex::new((0, [0; 2], 0, 0, false)); // died at, place, heading, tidy until, camera to be put back
+    let since = PLAYER.load(Relaxed);
+    if since == 0 || now < since + 3000 { return; }
+    if now < NEXT.load(Relaxed) || !*ON.get_or_init(|| here().join("vdlc_calm.txt").exists()) { return; }
+    // only where a script stands in its own room, like hand(): called from another place, the first death froze the game
+    let slots: usize;
+    std::arch::asm!("mov {}, gs:[0x58]", out(reg) slots, options(nostack, readonly));
+    let slot = *(slots as *const usize);
+    if slot == 0 || get::<u32>(slot + 0x1454).map_or(true, |x| x == u32::MAX) { return; }
+    let Ok(mut s) = STATE.try_lock() else { return };
+    NEXT.store(now + 12, Relaxed);
+    static WATCH: std::sync::Once = std::sync::Once::new();
+    WATCH.call_once(|| { std::thread::spawn(|| { let mut old = (0, 0); loop {
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        let new = (CALM_N.load(Relaxed), TICKS.load(Relaxed));
+        if new.1 == old.1 && new.1 != 0 { log(&format!("STANDS: inside {:x}, calls {} ticks {}", CALM_AT.load(Relaxed), new.0, new.1)); std::thread::sleep(std::time::Duration::from_secs(20)); }
+        old = new;
+    } }); });
+    let me = timed(PLAYER_PED_ID, &[]);
+    if me[0] as u32 == 0 { return; }
+    let tidy = || { timed(0x3C1_7330, &[]); timed(0x3C0_66F0, &[]); timed(0x3E9_1720, &[1f32.to_bits() as u64]); }; // ANIMPOSTFX_STOP_ALL, CLEAR_TIMECYCLE_MODIFIER, SET_TIME_SCALE
+    let dead = |me: &[u64; 16]| timed(0x4BD_0030, &[me[0], me[1], 1])[0] as u8 & 1 == 1; // IS_PED_DEAD_OR_DYING
+    if dead(&me) {
+        if s.0 == 0 {
+            let at = timed(GET_ENTITY_COORDS, &[me[0], me[1], 0]);
+            *s = (now, [at[0], at[1]], timed(0x3C0_9ED0, &[me[0], me[1]])[0] & 0xFFFF_FFFF, 0, false);
+            log("the player died");
+        }
+        static TIDIED: AtomicU64 = AtomicU64::new(0);
+        if now >= TIDIED.load(Relaxed) + 12 { TIDIED.store(now, Relaxed); tidy(); }
+        DEAD.store(now, Relaxed);
+        return;
+    }
+    if s.0 != 0 { log(&format!("up again after {} ms", now - s.0)); s.0 = 0; s.3 = now + 4000; s.4 = true; }
+    if s.4 && timed(0x3CD_4260, &[])[0] as u8 & 1 == 1 { timed(0x3CD_6210, &[]); s.4 = false; } // the usual camera is back: behind the player
+    if now < s.3 { tidy(); }
+}
 static TICK_ON: AtomicUsize = AtomicUsize::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
 #[link(name = "kernel32")]
 extern "system" { fn GetTickCount64() -> u64; fn GetCurrentThreadId() -> u32; }
 unsafe extern "system" fn tick(thread: usize, b: usize, c: usize, d: usize) -> usize {
     ME.with(|m| m.set(get::<u32>(thread + 0xC).unwrap_or(0)));
+    TICKS.fetch_add(1, Relaxed);
     let now = GetTickCount64();
     let last = LAST.load(Relaxed);
     if now > last + 200 && *((thread + 0x10) as *const u8) == 1 && LAST.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
@@ -949,6 +1089,10 @@ unsafe extern "system" fn tick(thread: usize, b: usize, c: usize, d: usize) -> u
     }
     if *((thread + 0x10) as *const u8) == 1 {
         quiet(now);
+        calm(now);
+        no_plates(now);
+        static NAMED: AtomicU64 = AtomicU64::new(0);
+        if PLAYER.load(Relaxed) != 0 && now > NAMED.load(Relaxed) + 500 { NAMED.store(now, Relaxed); names::places(); static TILES: AtomicUsize = AtomicUsize::new(0); if TILES.load(Relaxed) == 0 && names::tiles() { TILES.store(1, Relaxed); } }
     }
     let go: extern "system" fn(usize, usize, usize, usize) -> usize = std::mem::transmute(TICK_ON.load(Relaxed));
     go(thread, b, c, d)
@@ -986,6 +1130,7 @@ const PUSHES_POOL: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
 const ICON_FIRST: &[u8] = &[0x41, 0x56, 0x56, 0x57, 0x53];
 const KEEP_FIRST: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28];
 const PUSHES: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57];
+const PUSHES3: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54];
 const PUSHES4: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54];
 fn run() {
     let _ = std::fs::remove_file(here().join("vdlc.log"));
@@ -1002,6 +1147,8 @@ fn run() {
             ("list", 0x1E1_9350, PUSHES4, list as *const () as usize, &LIST_ON),
             ("add", 0x275_9E60, PUSHES4, add as *const () as usize, &ADD_ON),
             ("setup", 0x275_9710, PUSHES, setup as *const () as usize, &SETUP_ON),
+            ("border", 0x4BC_3070, PUSHES3, deadly as *const () as usize, &DEADLY_ON),
+            ("wear", 0x25_29B0, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53], wear as *const () as usize, &WEAR_ON),
             ("tick", 0x3DE_2550, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55], tick as *const () as usize, &TICK_ON),
         ] {
             if name == "pool" { if !here().join("vdlc_pools_log.txt").exists() { continue; } std::thread::spawn(guard); }
@@ -1028,6 +1175,9 @@ fn run() {
             ] { log(&format!("start view: {:?}", lead(base, rva, first, to, on))); }
         }
         if here().join("vdlc_newgame_at.txt").exists() { log(&format!("new game: {:?}", lead(base, 0x3CD_38F0, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x48], dark as *const () as usize, &DARK_ON))); }
+        if here().join("vdlc_calm.txt").exists() { log(&format!("curtain: {:?}", lead(base, 0x3DD_C2B0, &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38], curtain as *const () as usize, &CURTAIN_ON))); }
+        log(&format!("border effect: {:?}", lead(base, 0x10D_AD80, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], effect as *const () as usize, &EFFECT_ON)));
+        if here_study() { log(&format!("deaths: {:?}", lead(base, 0xB4_AF30, &[0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00], state as *const () as usize, &STATE_ON))); }
         if here().join("vdlc_newgame.txt").exists() { log(&format!("script starts: {:?}", lead(base, 0x3DD_F420, &[0x56, 0x48, 0x83, 0xEC, 0x30], starts as *const () as usize, &STARTS_ON))); }
         if here().join("vdlc_spy.txt").exists() { spy_all(base); }
     }

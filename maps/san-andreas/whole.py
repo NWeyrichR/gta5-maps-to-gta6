@@ -51,7 +51,7 @@ def group(a):
         except Exception as e: bad['texture '+n]=repr(e)[:80];continue
         n=clean(n)
         if n in names: continue
-        names.add(n);p=j.tmp('png/%s.png'%n);mesh.png(p,px.shape[1],px.shape[0],px.tobytes());hole=(px[:,:,3]<250).mean()>.002
+        names.add(n);p=j.tmp('png/%s.png'%n);hole=(px[:,:,3]<250).mean()>.002;px=mesh.bleed(px) if hole else px;mesh.png(p,px.shape[1],px.shape[0],px.tobytes())
         if hole: cut.add(n)
         rows.append((n,p,'bc3' if hole else 'bc1'))
     if rows:
@@ -71,7 +71,7 @@ def group(a):
     I={'host.bin':W+'vi/host.bin',**{'template/'+f[9:-4]:W+'vi/'+f for f in os.listdir(W+'vi') if f.startswith('material-')},
        'dictionary0.stored.rsc':ND+NEUTRAL+'.stored.rsc','dictionary0.manifest.tsv':m,'dictionary1.stored.rsc':ND+NEUTRAL+'.stored.rsc','dictionary1.manifest.tsv':ND+NEUTRAL+'.manifest.tsv'}
     I={k:os.path.abspath(v) for k,v in I.items()};j._inputs.update(I);j._known|={os.path.normcase(v) for v in I.values()}
-    j.params=models.params(I);mk=models.Maker(j,{})
+    j.params=models.params(I);mk=models.Maker(j,{},fill=True)       # fill: no slot stays empty. An empty relief slot reads as 0 in the game, a surface tilted as far as it goes
     for q in ms:
         n='sa_'+q;out=OUT+n+'.stored.rsc'
         try:
@@ -252,9 +252,14 @@ def step_world(n=5):
     with ThreadPoolExecutor(int(n)) as ex: list(ex.map(tile,sorted(T.items())))
     json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()),'lights',sum(a for a,_ in NL),'most in one map',max(NL))
 def step_pack():
-    w=json.load(open(B+'world.json'));tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
+    w=json.load(open(B+'world.json'))
+    if os.path.exists(B+'airport.json'):                # airport.py: an interior alone in the sea
+        q=json.load(open(B+'airport.json'));w['maps'].update(q['maps'])
+        for k in('models','types','dicts'): w[k]=w[k]+[x for x in q[k] if x not in w[k]]
+    tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
     rows=[('sa_'+m,pack.MODEL) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]
     if os.path.exists(B+'roads.json'): rows+=[(n,0x0B) for n in json.load(open(B+'roads.json'))]
+    if os.path.exists(B+'pausemap.json'): rows+=[(n,pack.DICTIONARY) for n in json.load(open(B+'pausemap.json'))]      # pausemap.py
     shutil.copyfile(ND+NEUTRAL+'.stored.rsc',OUT+NEUTRAL+'.stored.rsc')
     assert len({key64(n) for n,_ in rows})==len(rows)==len({joaat(n) for n,_ in rows}),'two names with one key'
     rows=[dict(key='0x%016x'%key64(n),name=n,type='0x%02X'%k,types=tys if k==pack.MAP else '',body=n) for n,k in rows];rows.sort(key=lambda r:r['key'])

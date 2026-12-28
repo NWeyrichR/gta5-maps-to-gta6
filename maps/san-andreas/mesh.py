@@ -49,6 +49,24 @@ def pixels(t):
         o[:,:,3]=z[np.arange(len(b))[:,None],i]
     if f=='DXT1' and not al: o[:,:,3]=255
     return o.reshape(bh,bw,4,4,4).transpose(0,2,1,3,4).reshape(bh*4,bw*4,4)[:H,:W].copy()
+def bleed(px):
+    """RGBA picture with holes: what stands behind the holes gets the colour of the nearest drawn part. The smaller copies of a picture mix both,
+    so San Andreas' beige or black behind the leaves made far trees pale or dark. The holes stay as they are"""
+    w=(px[:,:,3:4]>=128).astype(np.float64)
+    if not w.any(): return px
+    L=[(px[:,:,:3]*w,w)]
+    while max(L[-1][1].shape[:2])>1:
+        q=[]
+        for x in L[-1]:
+            if x.shape[0]>1: x=x[:x.shape[0]//2*2];x=x[0::2]+x[1::2]
+            if x.shape[1]>1: x=x[:,:x.shape[1]//2*2];x=x[:,0::2]+x[:,1::2]
+            q.append(x)
+        L.append(tuple(q))
+    c=L[-1][0]/np.maximum(L[-1][1],1e-9)
+    for a,b in L[-2::-1]:                               # from the smallest copy up: own colour where there is one, else that of the copy below
+        i=np.minimum(np.arange(b.shape[0])*c.shape[0]//b.shape[0],c.shape[0]-1);k=np.minimum(np.arange(b.shape[1])*c.shape[1]//b.shape[1],c.shape[1]-1)
+        c=np.where(b>0,a/np.maximum(b,1e-9),c[i][:,k])
+    o=px.copy();h=px[:,:,3]<128;o[h,:3]=np.clip(np.round(c[h]),0,255).astype(np.uint8);return o
 def gltf(parts,out,cut,none):
     """parts: dff.clump(); cut: textures drawn with holes; none: texture for a material without one -> box (min, max)"""
     G=dict(asset={'version':'2.0'},scene=0,scenes=[{'nodes':[0]}],nodes=[{'mesh':0}],materials=[],accessors=[],bufferViews=[]);D=bytearray();pr=[];lo,hi=[],[];M={}
