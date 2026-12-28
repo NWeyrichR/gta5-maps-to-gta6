@@ -2,7 +2,7 @@
   models [processes] [only this txd]   a dictionary for each SA texture file and all models that use it
   world                                 collision files, model types, maps
   pack                                  D:/SADLC/out/sa_map.rpf"""
-import sys,os,json,shutil,collections,re,time,math,pickle
+import sys,os,json,shutil,struct,collections,re,time,math,pickle
 sys.path[:0]=['D:/SADLC/tools','D:/VC2VI/pylib']
 from kit import *
 from sa import *
@@ -24,6 +24,15 @@ def data():
     ok={k for k,p in enumerate(P) if p[1]&0xFF in(0,13) and p[0] in D and D[p[0]][0]+'.dff' in g.d}
     far={p[9] for k,p in enumerate(P) if k in ok and p[9] in ok}|{k for k in ok if D[P[k][0]][0].startswith('lod')}
     r=dict(D=D,par=par,P=P,near=sorted(ok-far),far=sorted(far));os.makedirs(B,exist_ok=True);pickle.dump(r,open(p,'wb'));return r
+def hollow(p):
+    """v2vi gives each model a box as large as the model, and that box is solid, whatever its type words say. Our collision is in files of its own,
+    so the model gets no box: the pointer at +0xC8 of the drawable is 0, as in VI's own drawables without one"""
+    q=open(p,'rb').read();bl=vi_body.unstored(q);h=bl[0];at,=struct.unpack_from('<Q',h,0xC8)
+    if at==0: return p,'had none'
+    if at>>28!=5 or h[(at&0xFFFFFFF)+0x10]!=6: return p,'not a bound at +0xC8'
+    bl[0]=h[:0xC8]+bytes(8)+h[0xD0:];new=vi_body.stored(bl)
+    if vi_body.unstored(new)!=bl: return p,'does not read back'
+    open(p+'~','wb').write(new);os.replace(p+'~',p);return p,'done'
 def groups(d):
     o=collections.defaultdict(dict)
     for k in d['near']+d['far']: m,x=d['D'][d['P'][k][0]][:2];o[x].setdefault(m,1)
@@ -80,7 +89,7 @@ def group(a):
                 c=np.array([lo,lo+[.02,0,0],lo+[.02,.02,.02]],np.float32)
                 parts.append(('thick',np.eye(4),dict(pos=c,tri=np.array([[0,1,2]]),tm=np.array([0]),uv=[np.zeros((3,2),np.float32)],col=None,mats=[parts[0][2]['mats'][0]])))
                 lo,hi=mesh.gltf(parts,p,cut,'cayo_neutral_white')
-            mk.make(p,n,out);box[q]=(np.asarray(lo,float).tolist(),np.asarray(hi,float).tolist())
+            mk.make(p,n,out);hollow(out);box[q]=(np.asarray(lo,float).tolist(),np.asarray(hi,float).tolist())
         except Exception as e: bad[q]=(repr(e) if not str(e) else str(e))[-160:]
     json.dump(dict(box=box,bad=bad,lost=sorted(lost),dictionary=bool(rows)),open(done+'~','w'));os.replace(done+'~',done)
     shutil.rmtree(j.folder,ignore_errors=True);return x,time.time()-t,bad,sorted(lost)
@@ -117,7 +126,7 @@ def cell(a):
     name,items=a;V=[];F=[];PR=[];nv=0
     for c,q,at0 in items:
         M=turn(q);at=lambda v: np.asarray(v,float).reshape(-1,3)@M.T+at0
-        if len(c[6]): V.append(at(c[5]));F.append(np.asarray(c[6]).reshape(-1,3)+nv);nv+=len(c[5])
+        if len(c[6]): V.append(at(c[5]));F.append(np.asarray(c[6]).reshape(-1,3)[:,::-1]+nv);nv+=len(c[5])   # SA's faces run clockwise, VI's (as V's) the other way
         for lo,hi,_ in c[4]: V.append(at([[(lo,hi)[b>>k&1][k] for k in range(3)] for b in range(8)]));F.append(CUBE+nv);nv+=8
         for ce,r,_ in c[3]: V.append(at([ce]));PR.append(dict(kind='sphere',vertices=[nv],radius=float(r),material=0));nv+=1
     if not V: return name,0,0,'empty'
@@ -187,7 +196,7 @@ def step_world(n=5):
     use=lambda k: D[P[k][0]][0] in box
     near,far=[k for k in d['near'] if use(k)],[k for k in d['far'] if use(k)];say('near',len(near),'far',len(far),'left out',len(d['near'])+len(d['far'])-len(near)-len(far))
     cells=collections.defaultdict(list)
-    for k in near:
+    for k in near+far:                                  # a few far copies are the only ones there and have collision too
         p=P[k];c=C.get(D[p[0]][0])
         if c is not None: cells['sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c,p[5:9],np.array(p[2:5])+OFF))
     good=[];tr=0

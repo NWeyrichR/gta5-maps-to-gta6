@@ -439,10 +439,17 @@ unsafe fn hand() {
     if PLAYER.load(Relaxed) == 0 { PLAYER.store(GetTickCount64(), Relaxed); }
     let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
     let _ = std::fs::write(here().join("vdlc_at.txt"), format!("{:.2} {:.2} {:.2}\n", f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)));
+    new_game(f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32), GetTickCount64());
     let file = here().join("vdlc_do.txt");
     let Ok(orders) = std::fs::read_to_string(&file) else { return };
     if std::fs::remove_file(&file).is_err() { return; }
     for l in orders.lines() {
+        // nat address(hex) values(hex, 64 bits each): one of the script functions of the game, with its answer
+        if let Some(r) = l.strip_prefix("nat ") {
+            let v: Vec<u64> = r.split_whitespace().filter_map(|x| u64::from_str_radix(x, 16).ok()).collect();
+            if v.len() > 1 || v.len() == 1 { let o = native(v[0] as usize, &v[1..]); log(&format!("nat {r} -> {:x} {:x}", o[0], o[1])); }
+            continue;
+        }
         if let Some(rest) = l.strip_prefix("call ") { study_call(rest); continue; }
         if let Some(rest) = l.strip_prefix("copy ") { copy(rest.trim()); continue; } // a file of the game, to the study folder
         if let Some(rest) = l.strip_prefix("poke ") { // poke x value bytes
@@ -475,6 +482,16 @@ unsafe fn hand() {
             (Some("fog"), [on]) => FOG.store((*on == 0.0) as usize, Relaxed),
             (Some("kill"), [id]) => { native(0x446_8B10, &[*id as u64]); }
             (Some("reveal"), [step]) => { reveal(*step); }
+            // a line from one place to another against the collision: what it hits
+            (Some("ray"), [x, y, z, x2, y2, z2]) => {
+                let (a, b) = (vector(*x, *y, *z), vector(*x2, *y2, *z2));
+                let h = native(0x446_2E00, &[a[0], a[1], b[0], b[1], u32::MAX as u64, 0, 0, 7])[0];
+                let mut o = Cells([0; 16]);
+                let at = o.0.as_mut_ptr() as u64;
+                let state = native(0x445_F390, &[h, at, at + 16, at + 32, at + 48, 0])[0];
+                let f = |k: usize| (f32::from_bits(o.0[k] as u32), f32::from_bits((o.0[k] >> 32) as u32), f32::from_bits(o.0[k + 1] as u32));
+                log(&format!("ray {x} {y} {z} {x2} {y2} {z2} | {state} hit {} at {:?} normal {:?}", o.0[0] as u32 & 0xFF, f(2), f(4)));
+            }
             (Some("near"), []) => for (what, f) in [("people", 0x4BC_B640usize), ("vehicles", 0x4BC_B6A0)] {
                 let list = room() + 0x4000;
                 std::ptr::write_bytes(list as *mut u8, 0, 0x1000);
@@ -597,14 +614,109 @@ unsafe extern "system" fn free(ctx: usize) -> usize {
     go(ctx)
 }
 unsafe extern "system" fn light(ctx: usize) -> usize {
+    if let Some(a) = get::<usize>(ctx).and_then(|a| get::<[u64; 3]>(a)) { log(&format!("light by {:08x} ({} {})", a[0] as u32, a[1] as i32, a[2] as i32)); }
     if VIEW.load(Relaxed) == 1 { log("the view at the start stays black"); return 0; }
     let go: extern "system" fn(usize) -> usize = std::mem::transmute(LIGHT_ON.load(Relaxed));
     go(ctx)
+}
+// A new game. The story begins with a place of Leonida that is not there and waits for it behind the loading picture, for ever.
+// vdlc_newgame_at.txt "x y z heading": the player goes there instead, by the game's own teleport; then the loading picture and the dark end. The story goes on waiting, so no scene and no mission start
+static DARK_ON: AtomicUsize = AtomicUsize::new(0);
+static DARK: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new()); // who made the screen dark: only the same number ends it
+unsafe extern "system" fn dark(ctx: usize) -> usize {
+    let a = get::<usize>(ctx).unwrap_or(0);
+    let id = get::<u32>(a).unwrap_or(0);
+    if let Ok(mut d) = DARK.lock() { if !d.contains(&id) { d.push(id); } { log(&format!("dark by {id:08x} ({:?} {:?} {:?} {:?})", get::<i32>(a + 8), get::<i32>(a + 16), get::<i32>(a + 24), get::<i32>(a + 32))); } }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(DARK_ON.load(Relaxed));
+    go(ctx)
+}
+const JASON: u32 = 0x072B_3FF4;
+const STORY_START: (f32, f32) = (-1782.6, -1909.3);
+unsafe fn new_game(x: f32, y: f32, z: f32, now: u64) {
+    static AT: std::sync::OnceLock<Option<[f32; 4]>> = std::sync::OnceLock::new();
+    static STEP: AtomicUsize = AtomicUsize::new(0);
+    static SINCE: AtomicU64 = AtomicU64::new(0);
+    static NEW: AtomicUsize = AtomicUsize::new(0);
+    let Some(to) = AT.get_or_init(|| { let t = std::fs::read_to_string(here().join("vdlc_newgame_at.txt")).ok()?; let v: Vec<f32> = t.split_whitespace().filter_map(|w| w.parse().ok()).collect(); v.try_into().ok() }) else { return };
+    let waited = now.saturating_sub(SINCE.load(Relaxed));
+    let next = |s: usize| { STEP.store(s, Relaxed); SINCE.store(now, Relaxed); };
+    let go = || { let v = vector(to[0], to[1], to[2]); native(START_PLAYER_TELEPORT, &[0, v[0], v[1], to[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); };
+    let there = (x - to[0]).hypot(y - to[1]) < 5.0 && (z - to[2]).abs() < 4.0;
+    match STEP.load(Relaxed) {
+        0 | 9 if (x - STORY_START.0).hypot(y - STORY_START.1) < 60.0 => { log("a new game"); NEW.store(1, Relaxed); next(1); } // also one begun from the pause menu, later
+        // a save made in Leonida waits for its ground in the same way
+        0 if now > PLAYER.load(Relaxed) + 15_000 => {
+            if (x - to[0]).hypot(y - to[1]) > 7500.0 && native(0x3CC_DFF0, &[])[0] as u32 & 1 == 1 { log("a save of a place that is not there"); NEW.store(0, Relaxed); next(1); } else { next(9); }
+        }
+        1 if waited > 2500 => {
+            // the same curtain, closed at once until all is ready (0x3DDC2B0: time, still closed after, colour, curtain, 0)
+            let black = [0xFF00_0000u32; 4];
+            let close: extern "system" fn(i32, u32, *const u32, u32, u32) -> usize = std::mem::transmute(BASE.load(Relaxed) + 0x3DD_C2B0);
+            close(0, 1, black.as_ptr(), 2, 0);
+            go(); next(2);
+        }
+        2 if there && waited > 1500 => next(3),
+        2 if waited > 8000 => { log("the player did not arrive, once more"); go(); next(2); }
+        3 if waited > 2000 => {
+            native(0x446_2B40, &[]);                                   // SHUTDOWN_LOADING_SCREEN; the screen stays dark
+            native(0x445_C750, &[]);                                   // CLEAR_FOCUS
+            next(4);
+        }
+        // _CHANGE_PLAYER_PERSCHAR_ASYNC: the new game begins as Lucia. Jason stands where he lives in Leonida, so the way to the place comes once more
+        4 if waited > 4000 => {
+            if NEW.load(Relaxed) == 1 && native(0x450_0A90, &[0])[0] as u32 != JASON { log("change to Jason"); native(0x44F_CE20, &[JASON as u64, 0, 0, 0, 0, 0]); }
+            next(5);
+        }
+        5 if NEW.load(Relaxed) == 0 => next(6),
+        5 if native(0x450_0A90, &[0])[0] as u32 == JASON && waited > 1500 => { log("it is Jason"); go(); next(6); }
+        5 if waited > 15000 => { log("Jason did not come; on with the one there is"); go(); next(6); }
+        6 if there && waited > 3000 => {
+            VIEW.store(0, Relaxed);
+            for id in DARK.lock().map(|d| d.clone()).unwrap_or_default() { native(0x3CD_6350, &[id as u64, 1000, 0]); }
+            next(7);
+        }
+        // The engine has a curtain for each kind of user (98C13D0, 0x14 bytes each); that of the scripts is number 2. The story closed it and will not come to open it: opened as the scripts' own handler does (0x2B1CD19)
+        7 if waited > 1500 => {
+            native(0x3CD_6210, &[]); // _RESET_GAMEPLAY_CAM_HEADING_AND_PITCH: it looked down after the fall
+            if native(0x3CD_4910, &[])[0] as u32 & 1 == 1 {
+                let black = [0xFF00_0000u32; 4];
+                let open: extern "system" fn(i32, *const u32, u32, u32) -> usize = std::mem::transmute(BASE.load(Relaxed) + 0x1D8_7EB0);
+                open(1000, black.as_ptr(), 2, 0);
+            }
+            native(0x44B_CCC0, &[]); // BUSYSPINNER_OFF
+            log("the game starts at the chosen place");
+            next(9);
+        }
+        6 if waited > 8000 => { log("Jason did not arrive, once more"); go(); next(6); }
+        _ => {}
+    }
+}
+// Every script the game's scripts start: (script, argument object, entry). vdlc_newgame.txt: scripts (joaat, hex) that are not started
+static STARTS_ON: AtomicUsize = AtomicUsize::new(0);
+unsafe extern "system" fn starts(ctx: usize) -> usize {
+    static OUT: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    let out = OUT.get_or_init(|| std::fs::read_to_string(here().join("vdlc_newgame.txt")).unwrap_or_default().lines().filter(|l| !l.starts_with('#')).filter_map(|l| u32::from_str_radix(l.split_whitespace().next()?, 16).ok()).collect());
+    let a = get::<usize>(ctx).unwrap_or(0);
+    let (script, entry) = (get::<u32>(a).unwrap_or(0), get::<u32>(a + 16).unwrap_or(0));
+    let no = out.contains(&script);
+    let since = PLAYER.load(Relaxed);
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(STARTS_ON.load(Relaxed));
+    let r = if no { if let Some(r) = get::<usize>(ctx + 8) { if writable(r, 8) { *(r as *mut u64) = 0; } } 0 } else { go(ctx) };
+    log(&format!("script start {script:08x} entry {entry:08x} {} s after the player -> {}", if since == 0 { 0 } else { (GetTickCount64() - since) / 1000 }, if no { "left out".into() } else { format!("{:?}", get::<usize>(ctx + 8).and_then(|r| get::<u32>(r))) }));
+    r
 }
 // vdlc_off.txt: address (hex) and name of script functions that shall do nothing; a question among them is answered with no
 unsafe extern "system" fn nothing(ctx: usize) -> usize {
     if let Some(r) = get::<usize>(ctx + 8) { if writable(r, 8) { *(r as *mut u64) = 0; } }
     0
+}
+// The same for a function without an answer. What stands at ctx + 8 is then an old address: a zero written there breaks the scripts' own memory, and the game ends later, when that is swept (0x558F29B)
+unsafe extern "system" fn silent(_ctx: usize) -> usize { 0 }
+/// true when the handler puts down an answer: "mov rcx, [rsi + 8]" before its last jump
+unsafe fn answers(at: usize) -> bool {
+    let b: [u8; 0xA0] = get(at).unwrap_or([0; 0xA0]);
+    let end = (0..b.len() - 5).find(|&k| b[k] == 0xE9 && at as i64 + k as i64 + 5 + i32::from_le_bytes([b[k + 1], b[k + 2], b[k + 3], b[k + 4]]) as i64 == BASE.load(Relaxed) as i64 + 0x4D9_DAB0).unwrap_or(0);
+    b[..end].windows(4).any(|w| w == [0x48, 0x8B, 0x4E, 0x08])
 }
 unsafe fn off_all(base: usize) {
     static DUMMY: AtomicUsize = AtomicUsize::new(0);
@@ -612,8 +724,9 @@ unsafe fn off_all(base: usize) {
         let Some(rva) = l.split_whitespace().next().filter(|_| !l.starts_with('#')).and_then(|x| usize::from_str_radix(x, 16).ok()) else { continue };
         let b: [u8; 12] = get(base + rva).unwrap_or([0; 12]);
         let n = [(&[0x56u8, 0x57, 0x48, 0x83, 0xEC][..], 6), (&[0x56, 0x48, 0x83, 0xEC][..], 5), (&[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC][..], 7), (&[0x48, 0x83, 0xEC][..], 4)].iter().find(|(f, _)| b.starts_with(f)).map_or(0, |x| x.1);
-        let r = if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], nothing as *const () as usize, &DUMMY) };
-        log(&format!("off {l}: {r:?}"));
+        let answer = answers(base + rva);
+        let r = if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], if answer { nothing as *const () as usize } else { silent as *const () as usize }, &DUMMY) };
+        log(&format!("off {l}: {r:?}{}", if answer { "" } else { ", no answer" }));
     }
 }
 // Every icon of the map is made here: manager, style, place -> icon or nothing. vdlc_icons.txt: callers (return address, hex) whose icons are left out
@@ -914,6 +1027,8 @@ fn run() {
                 (0x3CD_6350, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28][..], light as *const () as usize, &LIGHT_ON),
             ] { log(&format!("start view: {:?}", lead(base, rva, first, to, on))); }
         }
+        if here().join("vdlc_newgame_at.txt").exists() { log(&format!("new game: {:?}", lead(base, 0x3CD_38F0, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x48], dark as *const () as usize, &DARK_ON))); }
+        if here().join("vdlc_newgame.txt").exists() { log(&format!("script starts: {:?}", lead(base, 0x3DD_F420, &[0x56, 0x48, 0x83, 0xEC, 0x30], starts as *const () as usize, &STARTS_ON))); }
         if here().join("vdlc_spy.txt").exists() { spy_all(base); }
     }
 }

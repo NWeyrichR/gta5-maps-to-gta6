@@ -54,3 +54,23 @@ VISE opens loose `.zbn` files but leaves type 6 (collision) out when it enters n
 - The game drives cars by itself (see [Traffic by the game itself](ROADS.md#traffic-by-the-game-itself)).
 
 Tools: `put_bounds.py` (our slots and whether they are loaded), `bounds_reach.py` (the metres).
+
+## Collision from another game (San Andreas, 2026-12-28)
+
+Three faults made the ported collision look broken:
+
+1. **A solid box as large as the model.** The converter gives every drawable a simple bound of its own at +0xC8, a box around the whole model. Beside our real collision it made invisible walls and ceilings. Changing the box's type words does not help. Setting the pointer at **+0xC8 to 0** does (`maps/san-andreas/hollow.py`; `whole.py` does it for new builds).
+2. **Faces the wrong way round.** San Andreas' faces run clockwise. The collision of GTA VI is solid from one side only, so they must be turned.
+3. **Buildings that exist only as far models** had no collision.
+
+Measured, not judged by eye: `t_ray.py` sends rays down and level through the running game (`START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE` 0x4462E00, `GET_SHAPE_TEST_RESULT` 0x445F390) and compares each hit with San Andreas' own collision.
+
+| Place | Rays down that agree, before | after |
+|---|---|---|
+| Grove Street | 9 of 100 | 100 |
+| San Fierro | | 98 |
+| Las Venturas | | 99 |
+| Mount Chiliad | | 97 |
+| Desert | | 100 |
+
+A few open meshes can still be walked through from behind, as they have one side in the original too.

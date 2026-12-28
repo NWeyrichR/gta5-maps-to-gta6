@@ -60,6 +60,7 @@ With the game closed, copy the contents of `mod-pronto` (the ready-made mod) int
 - [How the game and VISE behave](docs/GAME-AND-VISE.md): limits, functions, crashes and addresses
 - [A map as a real DLC pack, without VISE](docs/DLC-PACKS.md): the game's own DLC list, step by step, and what fails
 - [An empty world for another map](docs/QUIET-WORLD.md): no Leonida, people, traffic, phone, messages, fog, names or icons
+- [A new game that starts in the new map](docs/NEW-GAME.md): no scene, no mission, Jason; the black screen, and a crash explained
 - [Starting the game without its own map](docs/LEVEL.md): what a level is made of, and how Leonida is left out
 - [Static collision](docs/STATIC-COLLISION.md): GTA V's own ground, surfaces and marks in the game's own list
 - [Ladders](docs/LADDERS.md): climbing with GTA VI's animation
