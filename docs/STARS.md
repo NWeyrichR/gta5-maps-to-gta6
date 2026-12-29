@@ -33,3 +33,9 @@ Four stars with SWAT and six with soldiers, Rhino, APC and Patriots. Three stars
 The lists of vehicles mark police cars in two ways: some entries name a build of their own, most only carry the tag `POLICE` (key `hash_CDAA76F1`). Changing the first kind alone let a sedan of 2019 through. `cars.py` changes both, 174 tagged entries: road cars become one patrol car, pickups VI's police pickup of 1995. VI has no police version of the '95 Impaler SZ: none of its entries carries the tag, and its one unnamed build turned out to be civil. The Stanier stands in.
 
 A test place has to be above the ground. A player put a few metres under it swims below the map, and that looks like a hole in the collision.
+
+## Four forces, four uniforms
+
+A force is named by its faction in the area's part (`law.py`): 639CCD75 lies over Los Santos, E70641EC over San Fierro, 64FE886E over Las Venturas, 3C87DD45 over the country. VI's rules for the last three first ask only patrols that are near by already (request C67437C4), so with three stars nobody came. `stars.py` (`cities`) gives them the rules of the first one, with a copy of every rule that leads to a crew, so that each force wears its own uniform.
+
+Checked with three stars: Las Venturas `lvpd1` after about 25 s, San Fierro `sfpd1` after about 15 s, the country `csher` and `dsher` after about 15 s.

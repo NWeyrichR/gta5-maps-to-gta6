@@ -14,12 +14,61 @@ FILES=(('coarsegraphnodes','b5ba1e807ba60bba',60),('coarsegraphlinks','c27789d94
 class Node:
     __slots__=('at','density','id','ways','klass','speed','joint','end','big','rail','mark')
     def __init__(n): n.rail=n.mark=0
+LEVEL=(1.,.65,.35,.15)                                                                                           # San Andreas' four levels of traffic of a node, full to low
+def busy():
+    """(x, y) -> share of the traffic: how many cars San Andreas lets into a district of that kind by day (popcycle.dat: 18 in business streets, 9 in gangland, 4 at the golf club), 15 = all"""
+    import pop
+    C=pop.cycle();K=[(z[1],z[2],z[3]) for z in pop.zones()];K.sort(key=lambda z:(z[1][0]-z[0][0])*(z[1][1]-z[0][1]))      # the smallest box counts
+    def f(x,y):
+        t=next((t for a,b,t in K if a[0]<=x<=b[0] and a[1]<=y<=b[1]),3)
+        return .3 if t>=len(C) else min(1.,sum(C[t][h]['cars'] for h in range(4,10))/6/15)
+    return f
+def no_lawns(N):
+    """takes the links of lawns.json (over grass between two roads) out, with what is left of a way that led only there; one stays if without it somebody could not get in or out (lanes counted)"""
+    f='D:/SADLC/work/life/lawns.json'
+    if not os.path.exists(f): return
+    lanes=lambda a,b: N[a].ways[b][0]                                                                                # there
+    def cut(a,b): return N[a].ways.pop(b),N[b].ways.pop(a)
+    def way(a,b,most=900.):
+        """can one drive from a to b?"""
+        seen={a};q=collections.deque([(a,0.)])
+        while q:
+            k,d=q.popleft()
+            if k==b: return True
+            for m in N[k].ways:
+                if m not in seen and lanes(k,m) and d<most: seen.add(m);q.append((m,d+math.dist(N[k].at,N[m].at)))
+        return False
+    out=kept=0
+    J=json.load(open(f));L=lambda k: [tuple(map(tuple,e)) for e in J[k]]
+    for a,b in L('golf'):                                                                                            # nothing but its own carts drove there
+        if a in N and b in N and b in N[a].ways: cut(a,b)
+    for k in [k for k in N if not N[k].ways]: del N[k]
+    for a,b in L('strips'):
+        if a not in N or b not in N or b not in N[a].ways: continue
+        chain=[(a,b)]                                                                                                # as far as the way has no side street
+        for p,k in((b,a),(a,b)):
+            while len(N[k].ways)==2:
+                m=next(x for x in N[k].ways if x!=p);e=(k,m)
+                if e in chain or (m,k) in chain or math.dist(N[a].at,N[m].at)>60: break
+                chain.append(e);p,k=k,m
+        ends=[k for k in {k for e in chain for k in e} if len(N[k].ways)!=2]
+        if len(ends)!=2: kept+=1;continue
+        u,v=ends;was=[(x,y,*cut(x,y)) for x,y in chain];both=N[u].ways and N[v].ways and way(u,v) and way(v,u)
+        if both:
+            out+=1
+            for k in {k for e in chain for k in e}:
+                if not N[k].ways: del N[k]
+        else:
+            kept+=1
+            for x,y,p,q in was: N[x].ways[y]=p;N[y].ways[x]=q
+    print('ways over lawns taken out',out,'kept',kept)
 def network(off):
-    S,_,_=sa_roads.load();N={}
+    S,_,_=sa_roads.load();N={};B=busy()
     for k,v in S.items():
         if v['boat']: continue
         n=N[k]=Node();n.at=tuple(float(a+b) for a,b in zip(v['at'],off));kind='highway' if v['highway'] else 'track' if v['traffic']==3 or v['spawn']<4 else 'street'
-        n.klass,n.speed,d=CLASS[kind];n.density=max(1,d-v['traffic']);n.id=None;n.ways={b:w for b,w in v['ways'].items() if not S[b]['boat'] and b!=k}
+        n.klass,n.speed,d=CLASS[kind];n.density=max(1,round(d*LEVEL[v['traffic']]*B(*v['at'][:2])));n.id=None;n.ways={b:w for b,w in v['ways'].items() if not S[b]['boat'] and b!=k}
+    no_lawns(N)
     if 'norails' not in sys.argv: crossings(N,off)
     N=roads.network([(N,[])]);real=lambda k: len(N[k].ways)!=2
     for k in [k for k in N if not real(k) and not real(roads._along(N,k,next(iter(N[k].ways)))[0])]: del N[k]        # closed rings that touch nothing

@@ -85,7 +85,33 @@ def make():
         for i,x in enumerate(T if T is not None else ()):
             c=x.find('hash_86C3D806')
             if c is not None and c.find('hash_8613B62E') is not None and v(c.find('hash_8613B62E'))==LEVEL[5]: y=copy.deepcopy(x);sets(y.find('hash_86C3D806'),hash_8613B62E=LEVEL[6],hash_8D3293C9=LEVEL[6]);T.insert(i,y);break
+    cities(d)
     ET.ElementTree(d).write(N+'sa_dispatch.xml',encoding='UTF-8',xml_declaration=True,short_empty_elements=True);run('meta','from-xml',N+'sa_dispatch.xml',N+'sa_dispatch','--like',L+'pop/'+DISPATCH);print(dict(n),os.path.getsize(N+'sa_dispatch'),'was',os.path.getsize(L+'pop/'+DISPATCH))
+FORCE={'sf':('F315B2B1','sa_cop_sf'),'lv':('3411E881','sa_cop_lv'),'county':('29069B11','sa_sheriff')}
+def cities(d):
+    """VI's rules for its smaller towns first ask only patrols that are near by already; those of its big city (5B6323DB, over Los Santos) send a car at once. All four forces get the big city's rules, each with its own uniform:
+    whatever leads to a crew of policemen is copied under a name of its own"""
+    import pop
+    COPS={'hash_'+k for k in pop.POLICE['sa_cop_la'].split()};TAB=('hash_BF6EFE3C','hash_4F5744F0','hash_CEFB038C');T={t:table(d,t) for t in TAB};home={k:t for t in TAB for k in T[t]};R={v(r.find('Name')):r for r in d.find('DispatchResponses')};n=collections.Counter()
+    for c,(k,crew) in FORCE.items():
+        done={}
+        def copy_of(key):
+            if key in done: return done[key]
+            done[key]=key;w=copy.deepcopy(T[home[key]][key])
+            if change(w,key): done[key]=h('sa_%s_%s'%(c,key[5:]));put(d,home[key],done[key],w);n[c]+=1
+            return done[key]
+        def change(w,own=None):
+            hit=False
+            for e in w.iter():
+                t=(e.text or '').strip()
+                if e.tag=='PedModelSet' and t in COPS: e.text=h(crew);hit=True
+                elif t in home and t!=own and e.tag!='Name':
+                    q=copy_of(t)
+                    if q!=t: e.text=q;hit=True
+            return hit
+        old=R['hash_'+k];w=copy.deepcopy(R['hash_5B6323DB']);w.find('Name').text='hash_'+k;change(w);old.clear();old.tag=w.tag;old.attrib.update(w.attrib);old.text=w.text
+        for e in list(w): old.append(e)
+    print('own rules of the forces',dict(n))
 def sixth():
     """VI's own ceiling is 17010 points, one short of its sixth star"""
     x=open(L+'xml/%s.xml'%WANTED,encoding='utf-8').read();a='<hash_54237D48 value="17011"/>';assert x.count(a)==1

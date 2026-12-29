@@ -80,3 +80,9 @@ Dropping the border's entry in 0x4BC3070 (NATIVE-MAP.md, section 7) is not enoug
 ## An interior alone in the sea
 
 `airport.py` puts the airport's halls at a place outside the map's drawing distance. The walls have one side only, so the sun shone in; two closed shells around the halls stop it.
+
+## How much traffic, and where not
+
+- **Amount:** San Andreas gives each node of a street one of four levels of traffic, and each kind of district a number of cars (`popcycle.dat`). `roadnet.py` multiplies both into VI's density: Grove Street went from 9 to 2, the Strip stays at 11.
+- **Strips and lawns:** some of San Andreas' own car paths lead straight over the green or paved strip between two carriageways. `lawns.py` finds them by the texture that is seen (the collision calls many lawns tarmac). `roadnet.py` takes them out where both ends still reach each other, and all ways on the golf courses. Long tracks through meadows stay.
+- After a change of the links the measured widths (`widths.pickle`) must be made again; `roads.sh` does it.

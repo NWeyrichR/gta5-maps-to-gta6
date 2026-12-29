@@ -95,7 +95,7 @@ def sets():
     for k,v in o.items(): assert v and set(v)<=H,(k,set(v)-H)
     return o
 # places of VI's own that get our people: dispatch.py's map, by the 32-bit name
-POLICE={'sa_cop_la':'B2D56042 37A7B461 BC419789 5F4DB26F 16324BF2 5315195C 5B3F5BEC 83415404 F1D149F7 E89D06E5 0BBFC7BC','sa_sheriff':'7ADD31A6 399A3C20 B485EFD2 FC4E8835','sa_army':'CCE2BF16 804E2887 A20EDA77 E0DF7D2B 3067FDD3 ACC02BA2 C87E15EE',
+POLICE={'sa_cop_la':'B2D56042 37A7B461 BC419789 5F4DB26F 16324BF2 5315195C 5B3F5BEC 83415404 F1D149F7 E89D06E5 0BBFC7BC 7ADD31A6 399A3C20 B485EFD2 FC4E8835','sa_army':'CCE2BF16 804E2887 A20EDA77 E0DF7D2B 3067FDD3 ACC02BA2 C87E15EE',
  'sa_swat':'DEDEB95C 6AE78F32 31135C5F 68FC01B3 5960E2E9 9B9785A4','sa_fbi':'F7E907FD 2DC23B0D 0285D6AB','sa_fire':'A9630638','sa_medic':'78E35805'}
 def write_sets(S):
     x=open(L+'xml/hash_0fe1031a00a066f3.xml',encoding='utf-8').read();a=x.index('  <hash_07A0526C>');blocks=re.findall(r'    <Item type="hash_84BD36A0">\n.*?\n    </Item>\n',x[a:],re.S);assert len(blocks)==5392
@@ -123,12 +123,12 @@ def write_profiles(S):
             if g is not None: v=v.replace('<LoadOut/>','<LoadOut>hash_%s</LoadOut>'%KITS[(HARD if g in(4,5,6) else STREET)[GANGS[g].split().index(m)%3]]).replace('<PedRole>Resident<','<PedRole>GangMember<')
         v=re.sub(r'(<hash_0AEB2D86 value=")\d+',lambda q: q[1]+str(key64('sa_'+m)),v);new+='    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(h('sa_p_'+m),v)
     x=everybody(x.replace('  </hash_A8407C78>',new+'  </hash_A8407C78>'),S);open(N+'profiles.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'profiles.xml',N+'sa_profiles','--like',L+'pop/poppedprofiles')
-LAWFUL={'639CCD75':'sa_sheriff','F0E46AEE':'sa_fbi','11CA4541':'sa_cop_la','3F0DC507':'sa_cop_la','3D9D98A5':'sa_cop_la','1CA696ED':'sa_cop_la'}      # VI's forces, by faction
+LAWFUL={'639CCD75':'sa_cop_la','E70641EC':'sa_cop_sf','64FE886E':'sa_cop_lv','3C87DD45':'sa_sheriff','F0E46AEE':'sa_fbi','11CA4541':'sa_cop_la','3F0DC507':'sa_cop_la','3D9D98A5':'sa_cop_la','1CA696ED':'sa_cop_la'}      # VI's forces, by faction; the first four are those law.py puts over Los Santos, San Fierro, Las Venturas and the country
 def everybody(x,S):
     """VI's own profiles wear our people too. Hundreds of lists (drivers of a kind of car, crews, scenes) name them, so the profile is the one door all come through. Trade, weapons, faction and role stay; animals and Jason are left alone"""
     ps=open(L+'xml/hash_0fe1031a00a066f3.xml',encoding='utf-8').read();trade={}
     lists={re.search(r'<Name>(.*?)</Name>',b)[1]:re.findall(r'<ProfileId>(.*?)</ProfileId>',b) for b in re.findall(r'    <Item type="hash_84BD36A0">\n.*?\n    </Item>\n',ps,re.S)}
-    for k in('sa_fire','sa_medic','sa_sheriff','sa_swat','sa_fbi','sa_army','sa_cop_la'):
+    for k in('sa_fire','sa_medic','sa_swat','sa_fbi','sa_army','sa_cop_la'):
         for l in POLICE[k].split():
             for q in lists['hash_'+l]: trade.setdefault(q,k)
     kind={q[0]:q[2] for q in json.load(open(W+'ped/all.json'))};lady=lambda m: kind.get(m)=='CIVFEMALE'
