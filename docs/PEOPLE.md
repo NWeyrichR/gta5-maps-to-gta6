@@ -17,3 +17,11 @@ Population type 4 means "spawned by an area". Do not count heads to see whether 
 ## Roads and parking
 
 `roadnet.py` builds the road regions with spawn links, crossings and the rails; `cars.py` chooses VI's vehicles from up to 1995; `bays.py` finds painted bays in the ground's pictures and sets parked cars straight into them.
+
+## Nobody of VI's own left
+
+VI has 5392 sets of people. Drivers of a kind of car, police crews and scenes name them directly, so replacing the known police sets left original people in cars and patrol cars now and then. All sets lead to a profile (`poppedprofiles`), so `pop.py` (`everybody`) changes the body there: 3262 human profiles get a San Andreas model of the same sex and trade. Weapons, faction and role stay. A profile is human if it is tagged male (`Male`) or female (`6D155A1B`); animals and Jason are left alone.
+
+Checked with three stars in Los Santos: before, five policemen with VI's model 905a787467808668; after, San Andreas' officers only.
+
+Trap when testing: raise the stars once in a fresh game. After many changes of level in one session the police stopped coming for a while.

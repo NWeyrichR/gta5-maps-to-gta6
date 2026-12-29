@@ -1,4 +1,5 @@
 //! The gangs of San Andreas (docs/GANGS.md). Who they are and what they carry is data: sets of people and profiles with VI's own weapon kits (tools/pop.py).
+//! A rival gang harasses the player: up to five walk up, stand round them and swear. None of them hits or shoots before the player hits, shoots or aims at one of the gang.
 //! Here is what the scripts of a game do: each gang gets a relationship group, enemies hate each other, and the player leads up to seven of the Families: G calls one, H lets all go.
 use super::*;
 use std::sync::Mutex;
@@ -22,10 +23,17 @@ const GANGS: [&[u64]; 8] = [
 ];
 const FAMILIES: usize = 1;
 const HATE: [(usize, usize); 8] = [(0, 1), (1, 2), (2, 7), (0, 7), (3, 7), (4, 6), (5, 6), (3, 6)];
+const RIVALS: [usize; 2] = [0, 2]; // Ballas and Vagos: they come up to the player, as in San Andreas
+const AROUND: usize = 5; // at most so many at once
+const ANGRY: u64 = 60_000; // so long after the last provocation they fight
+const COMBAT: usize = 0x3CD_46A0; // IS_PED_IN_COMBAT (one, target)
+const CALM_DOWN: usize = 0x44B_D630; // CLEAR_PED_TASKS
 fn name(g: usize) -> u32 { 0x5A60_0001 + g as u32 } // names of our own
 #[derive(Default)]
-struct State { next: u64, ready: bool, mates: Vec<[u64; 2]>, keys: [bool; 2], want: [u64; 2] } // want: until when an order waits for a script that may carry it out
-static STATE: Mutex<State> = Mutex::new(State { next: 0, ready: false, mates: Vec::new(), keys: [false; 2], want: [0; 2] });
+struct State { next: u64, ready: bool, mates: Vec<[u64; 2]>, keys: [bool; 2], want: [u64; 2], angry: [u64; 8], near: Vec<Rival> } // want: until when an order waits for a script that may carry it out
+static STATE: Mutex<State> = Mutex::new(State { next: 0, ready: false, mates: Vec::new(), keys: [false; 2], want: [0; 2], angry: [0; 8], near: Vec::new() });
+/// one who harasses the player: until when, and from when on they may do it again
+struct Rival { e: [u64; 2], g: usize, until: u64, again: u64, on: bool, side: usize }
 #[link(name = "user32")]
 extern "system" { fn GetAsyncKeyState(key: i32) -> i16; fn GetForegroundWindow() -> usize; fn GetWindowThreadProcessId(w: usize, p: *mut u32) -> u32; }
 fn key(k: i32) -> bool { unsafe { let mut p = 0; GetWindowThreadProcessId(GetForegroundWindow(), &mut p); p == std::process::id() && (GetAsyncKeyState(k) as u16) & 0x8000 != 0 } }
@@ -60,6 +68,58 @@ unsafe fn leave(e: [u64; 2]) {
     timed(0x3C1_2F70, &[c.0.as_mut_ptr() as u64]); // SET_PED_AS_NO_LONGER_NEEDED
 }
 
+/// vdlc_gangs.txt (study): how they come up: "confront <flags> <distance>" or "stand <distance>"
+fn manner() -> (bool, u64, f32) {
+    let t = std::fs::read_to_string(here().join("vdlc_gangs.txt")).unwrap_or_default();
+    let w: Vec<&str> = t.split_whitespace().collect();
+    let n = |i: usize, d: f32| w.get(i).and_then(|v| v.parse().ok()).unwrap_or(d);
+    match w.first() { Some(&"confront") => (true, n(1, 0.0) as u64, n(2, 2.5)), _ => (false, 0, n(1, 1.8)) }
+}
+unsafe fn relation(r: u64, g: usize, mine: u32) { timed(BETWEEN, &[r, name(g) as u64, mine as u64]); } // 3 neutral, 5 hate: hate attacks at sight
+unsafe fn approach(me: [u64; 16], r: &Rival) {
+    let (confront, flags, far) = manner();
+    if confront {
+        let mut c = Cells([0; 16]); // target, flags, nothing, distance
+        c.0[0] = me[0]; c.0[1] = me[1]; c.0[2] = flags; c.0[4] = far.to_bits() as u64;
+        timed(0x44C_4A10, &[r.e[0], r.e[1], c.0.as_mut_ptr() as u64]); // TASK_CONFRONT
+    } else {
+        let a = r.side as f32 * std::f32::consts::TAU / AROUND as f32;
+        let (x, y) = (far * a.sin(), far * a.cos());
+        timed(0x44C_58A0, &[r.e[0], r.e[1], me[0], me[1], x.to_bits() as u64 | (y.to_bits() as u64) << 32, 0, 2f32.to_bits() as u64, u32::MAX as u64, 0.5f32.to_bits() as u64, 1, 0, 0, 0, 0]); // TASK_FOLLOW_TO_OFFSET_OF_ENTITY
+    }
+}
+/// one of a rival gang within sight of `near`: provoked, harassing, or on the way home
+unsafe fn rival(s: &mut State, now: u64, me: [u64; 16], mine: u32, e: [u64; 2], g: usize, far: f32, up: f32, shoots: bool) {
+    if yes(DEAD_, &[e[0], e[1], 1]) { s.near.retain(|r| r.e != e); }
+    let hurt = yes(0x3C0_D1A0, &[e[0], e[1], me[0], me[1], 1, 1]); // HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY
+    if hurt || yes(0x450_30C0, &[0, e[0], e[1]]) || (shoots && far < 30.0) {
+        if hurt { timed(0x3C0_63A0, &[e[0], e[1]]); } // CLEAR_ENTITY_LAST_DAMAGE_ENTITY: the next blow counts anew
+        if s.angry[g] < now {
+            log(&format!("gang {g} is provoked: hurt {hurt}, shots {shoots}"));
+            relation(5, g, mine);
+            for r in s.near.iter_mut().filter(|r| r.g == g && r.on) { r.on = false; timed(CALM_DOWN, &[r.e[0], r.e[1], 1, 0]); }
+        }
+        s.angry[g] = now + ANGRY;
+    }
+    if s.angry[g] > now || yes(DEAD_, &[e[0], e[1], 1]) { return; }
+    if yes(COMBAT, &[e[0], e[1], me[0], me[1]]) { // nobody begins by themselves
+        log(&format!("gang {g}: one began a fight unprovoked and is held back"));
+        timed(CALM_DOWN, &[e[0], e[1], 1, 0]);
+    }
+    if let Some(r) = s.near.iter_mut().find(|r| r.e == e) {
+        if r.on && (now > r.until || far > 35.0) { r.on = false; r.again = now + 45_000; timed(CALM_DOWN, &[e[0], e[1], 1, 0]); log(&format!("gang {g}: one lets the player be")); }
+        if r.on || now < r.again { return; }
+    }
+    if far > 18.0 || up.abs() > 3.0 || s.near.iter().filter(|r| r.on).count() >= AROUND { return; }
+    if yes(0x4BF_5E90, &[e[0], e[1], 0, 0, 0]) || yes(0x4BF_5E90, &[me[0], me[1], 0, 0, 0]) { return; } // IS_PED_IN_ANY_VEHICLE
+    s.near.retain(|r| r.e != e);
+    let side = (0..AROUND).find(|k| !s.near.iter().any(|r| r.on && r.side == *k)).unwrap_or(0);
+    let r = Rival { e, g, until: now + 120_000, again: 0, on: true, side };
+    approach(me, &r);
+    log(&format!("gang {g}: one comes up to the player, {far:.0} m, side {side}"));
+    s.near.push(r);
+}
+
 pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
     let Ok(mut s) = STATE.try_lock() else { return };
     let k = [key(0x47), key(0x48)];
@@ -77,7 +137,7 @@ pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
         for g in 0..GANGS.len() { timed(BETWEEN, &[1, name(g) as u64, name(g) as u64]); }
         for (a, b) in HATE { both(5, name(a), name(b)); }
         both(1, name(FAMILIES), mine);
-        for g in [0, 2] { timed(BETWEEN, &[5, name(g) as u64, mine as u64]); } // Ballas and Vagos go for the player, as in San Andreas
+        for g in RIVALS { relation(3, g, mine); }
         log(&format!("eight gangs; the player's group is {mine:x}"));
     }
     s.mates.retain(|e| { let gone = !yes(0x3C0_7510, &[e[0], e[1]]) || yes(DEAD_, &[e[0], e[1], 1]); if gone { leave(*e); log("one of the player's men is lost"); } !gone });
@@ -88,12 +148,16 @@ pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
     timed(PEOPLE, &[me[0], me[1], list as u64, u64::MAX]);
     let l = get::<usize>(list).unwrap_or(0);
     let faces = f32::from_bits(timed(0x3C0_9ED0, &[me[0], me[1]])[0] as u32); // GET_ENTITY_HEADING
+    for g in RIVALS { if s.angry[g] != 0 && (now > s.angry[g] || yes(DEAD_, &[me[0], me[1], 1])) { s.angry[g] = 0; relation(3, g, mine); log(&format!("gang {g} has calmed down")); } }
+    s.near.retain(|r| yes(0x3C0_7510, &[r.e[0], r.e[1]])); // DOES_ENTITY_EXIST
+    let shoots = yes(0x4BD_1930, &[me[0], me[1]]); // IS_PED_SHOOTING
     let mut best: Option<(f32, [u64; 2])> = None;
     for i in 0..(get::<u32>(l + 8).unwrap_or(0) as usize).min(48) {
         let Some(e) = get::<[u64; 2]>(l + 0x28 + 16 * i) else { break };
         let model = timed(0x3C0_A460, &[e[0], e[1]])[0];
         let Some(g) = GANGS.iter().position(|m| m.contains(&model)) else { continue };
         if timed(GROUP_OF, &[e[0], e[1]])[0] as u32 != name(g) { timed(PUT_IN, &[e[0], e[1], name(g) as u64]); }
+        if RIVALS.contains(&g) { let p = place(e); rival(&mut s, now, me, mine, e, g, (p[0] - at[0]).hypot(p[1] - at[1]), p[2] - at[2], shoots); continue; }
         if !hit[0] || g != FAMILIES || s.mates.contains(&e) || yes(DEAD_, &[e[0], e[1], 1]) { continue; }
         let p = place(e);
         let (dx, dy) = (p[0] - at[0], p[1] - at[1]);

@@ -122,7 +122,28 @@ def write_profiles(S):
             g=next((i for i,q in enumerate(GANGS) if m in q.split()),None)
             if g is not None: v=v.replace('<LoadOut/>','<LoadOut>hash_%s</LoadOut>'%KITS[(HARD if g in(4,5,6) else STREET)[GANGS[g].split().index(m)%3]]).replace('<PedRole>Resident<','<PedRole>GangMember<')
         v=re.sub(r'(<hash_0AEB2D86 value=")\d+',lambda q: q[1]+str(key64('sa_'+m)),v);new+='    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(h('sa_p_'+m),v)
-    x=x.replace('  </hash_A8407C78>',new+'  </hash_A8407C78>');open(N+'profiles.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'profiles.xml',N+'sa_profiles','--like',L+'pop/poppedprofiles')
+    x=everybody(x.replace('  </hash_A8407C78>',new+'  </hash_A8407C78>'),S);open(N+'profiles.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'profiles.xml',N+'sa_profiles','--like',L+'pop/poppedprofiles')
+LAWFUL={'639CCD75':'sa_sheriff','F0E46AEE':'sa_fbi','11CA4541':'sa_cop_la','3F0DC507':'sa_cop_la','3D9D98A5':'sa_cop_la','1CA696ED':'sa_cop_la'}      # VI's forces, by faction
+def everybody(x,S):
+    """VI's own profiles wear our people too. Hundreds of lists (drivers of a kind of car, crews, scenes) name them, so the profile is the one door all come through. Trade, weapons, faction and role stay; animals and Jason are left alone"""
+    ps=open(L+'xml/hash_0fe1031a00a066f3.xml',encoding='utf-8').read();trade={}
+    lists={re.search(r'<Name>(.*?)</Name>',b)[1]:re.findall(r'<ProfileId>(.*?)</ProfileId>',b) for b in re.findall(r'    <Item type="hash_84BD36A0">\n.*?\n    </Item>\n',ps,re.S)}
+    for k in('sa_fire','sa_medic','sa_sheriff','sa_swat','sa_fbi','sa_army','sa_cop_la'):
+        for l in POLICE[k].split():
+            for q in lists['hash_'+l]: trade.setdefault(q,k)
+    kind={q[0]:q[2] for q in json.load(open(W+'ped/all.json'))};lady=lambda m: kind.get(m)=='CIVFEMALE'
+    beach=sorted({m for k,v in S.items() if 'beachfolk' in k for m in v});pool={(b,f):[m for m in v if lady(m)==f] for b,v in((0,S['sa_anybody']),(1,beach)) for f in(False,True)};assert all(pool.values()),{k:len(v) for k,v in pool.items()}
+    n=collections.Counter();ours={h('sa_p_'+m) for v in S.values() for m in v}
+    def one(q):
+        k,v=q[1],q[2];male='<Item>Male</Item>' in v;female='<Item>hash_6D155A1B</Item>' in v
+        if k in ours or k in('Jason','Lucia') or not(male or female): n['left']+=1;return q[0]
+        f=re.search(r'<FactionId>hash_(\w+)<',v);t=trade.get(k) or LAWFUL.get(f and f[1]) or ('sa_cop_la' if f and '<Item>POLICE</Item>' in v else 'sa_medic' if '<PedRole>Nurse<' in v else None);i=joaat(k)
+        if t: m=S[t][i%len(S[t])];v=v.replace('<Item>hash_6D155A1B</Item>','' if male else '<Item>Male</Item>')      # San Andreas has no women in uniform
+        else: c=pool[int('<Item>Beach</Item>' in v),not male];m=c[i%len(c)]
+        n[t or('woman' if not male else 'man')]+=1
+        for a in('OutfitTags','hash_78355E6E'): v=re.sub(r'<%s>.*?</%s>'%(a,a),'<%s/>'%a,v,flags=re.S)                   # outfits of VI's body
+        return '    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(k,re.sub(r'(<hash_0AEB2D86 value=")\d+',lambda z: z[1]+str(key64('sa_'+m)),v))
+    x=re.sub(r'    <Key>(\S+?)</Key>\n    <Value>\n(.*?)\n    </Value>\n',one,x,flags=re.S);print("VI's profiles",dict(n));return x
 # names of numbers in VI's shapespawnerinfo: how many places to walk from an area asks for (48, 4) and how many scenes it fills (7, 4, 3, 2)
 WALK=((3,'B93B7261'),(0,'C26ED323'));SCENE=((14,'19FBACA9'),(9,'055F1BB8'),(5,'CDB8399C'),(0,'50C01D8D'))
 # the rule for pavements: one row for each part of the day, with how full they are (VI's own lists have 0.3 to 1). A71583E5, the one below, is for open ground: beaches, parks
