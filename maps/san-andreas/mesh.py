@@ -1,7 +1,7 @@
 """mesh.py: a San Andreas model as the glTF that v2vi's model writer takes, and its textures as pictures.
 San Andreas keeps no normals for map models: they are computed here, smooth over edges below 40 degrees."""
 import json,struct,zlib,os,numpy as np
-OPAQUE,CUTOUT='E4DF46D5','4FA432A7'                 # V shaders that v2vi's table turns into VI's standard and cut-out materials
+OPAQUE,CUTOUT,DECAL='E4DF46D5','4FA432A7','A4F28A79'                 # V shaders that v2vi's table turns into VI's standard and cut-out materials
 def normals(P,T,angle=40.):
     """-> corner normals (faces x 3 x 3): the area-weighted mean of the faces at one place that lie within the angle"""
     a,b,c=P[T[:,0]],P[T[:,1]],P[T[:,2]];F=np.cross(b-a,c-a);L=np.linalg.norm(F,axis=1);U=F/np.maximum(L,1e-12)[:,None]
@@ -67,8 +67,8 @@ def bleed(px):
         i=np.minimum(np.arange(b.shape[0])*c.shape[0]//b.shape[0],c.shape[0]-1);k=np.minimum(np.arange(b.shape[1])*c.shape[1]//b.shape[1],c.shape[1]-1)
         c=np.where(b>0,a/np.maximum(b,1e-9),c[i][:,k])
     o=px.copy();h=px[:,:,3]<128;o[h,:3]=np.clip(np.round(c[h]),0,255).astype(np.uint8);return o
-def gltf(parts,out,cut,none):
-    """parts: dff.clump(); cut: textures drawn with holes; none: texture for a material without one -> box (min, max)"""
+def gltf(parts,out,cut,none,flat=()):
+    """parts: dff.clump(); cut: textures drawn with holes; none: texture for a material without one; flat: textures whose see-through faces are decals (flat.py) -> box (min, max)"""
     G=dict(asset={'version':'2.0'},scene=0,scenes=[{'nodes':[0]}],nodes=[{'mesh':0}],materials=[],accessors=[],bufferViews=[]);D=bytearray();pr=[];lo,hi=[],[];M={}
     def add(a,kind,ct=5126):
         a=np.ascontiguousarray(a,np.float32 if ct==5126 else np.uint32);D.extend(bytes(-len(D)%4));o=len(D);D.extend(a.tobytes())
@@ -81,12 +81,15 @@ def gltf(parts,out,cut,none):
         if not len(T): continue
         UV=g['uv'][0] if g['uv'] else np.zeros((len(P),2),np.float32);N=normals(P,T);X=tangents(P,T,N,UV)
         A=g['col'][:,3]/255. if g['col'] is not None else np.ones(len(P))
-        for m in np.unique(tm):
-            q=tm==m;t=g['mats'][m]['tex'] or none;i=T[q].reshape(-1)
+        low=A[T].min(1)<.98
+        for m,de in [(m,de) for m in np.unique(tm) for de in(0,1)]:
+            t=g['mats'][m]['tex'] or none;q=(tm==m)&((low|(t in cut)) if de else ~(low|(t in cut))) if t in flat else (tm==m)&(de==0)
+            if not q.any(): continue
+            i=T[q].reshape(-1)
             V=np.concatenate([P[i],N[q].reshape(-1,3),X[q].reshape(-1,4),UV[i],A[i,None]],1).astype(np.float32);U,inv=np.unique(V,axis=0,return_inverse=True)
-            k=(t,t in cut)
+            k=(t,2 if de else 3 if t in cut else 0)
             if k not in M:
-                M[k]=len(M);G['materials'].append(dict(pbrMetallicRoughness=dict(baseColorFactor=[1.,1.,1.,1.],metallicFactor=0.,roughnessFactor=1.),doubleSided=False,name='shader_'+(CUTOUT if k[1] else OPAQUE),extras=dict(rage=dict(shader='shader_'+(CUTOUT if k[1] else OPAQUE),drawBucket=3 if k[1] else 0,textures=[dict(parameter='DiffuseTex',texture=t)]))))
+                M[k]=len(M);G['materials'].append(dict(pbrMetallicRoughness=dict(baseColorFactor=[1.,1.,1.,1.],metallicFactor=0.,roughnessFactor=1.),doubleSided=False,name='shader_'+{0:OPAQUE,2:DECAL,3:CUTOUT}[k[1]],extras=dict(rage=dict(shader='shader_'+{0:OPAQUE,2:DECAL,3:CUTOUT}[k[1]],drawBucket=k[1],textures=[dict(parameter='DiffuseTex',texture=t)]))))
             at=dict(POSITION=add(U[:,:3],'VEC3'),NORMAL=add(U[:,3:6],'VEC3'),TANGENT=add(U[:,6:10],'VEC4'),TEXCOORD_0=add(U[:,10:12],'VEC2'))
             if (U[:,12]<1).any(): at['COLOR_0']=add(np.c_[np.ones((len(U),3)),U[:,12]],'VEC4')
             pr.append(dict(attributes=at,indices=add(inv.reshape(-1),'SCALAR',5125),material=M[k],mode=4));lo.append(U[:,:3].min(0));hi.append(U[:,:3].max(0))

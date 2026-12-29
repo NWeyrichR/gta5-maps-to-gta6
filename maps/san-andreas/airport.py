@@ -67,9 +67,10 @@ def ceiling_lamps(d,N,g,step=6.):
                 for f in sorted(set(z[up].round(1))):
                     if not lo[2]-.5<=f<=hi[2]: continue
                     c=z[z>f+.3]
-                    if len(c) and 2.4<c.min()-f<24 and not any(abs(f-h)<2 and (x,y)==tuple(q) for x,y,h in[(x,y,h) for x,y,_,h in o]): o.append((*q,min(c.min()-.35,f+5.5),f))
+                    if not len(c): c=np.array([f+9.])           # the big hall has no ceiling of its own over most of its floor
+                    if 2.4<c.min()-f<24 and not any(abs(f-h)<2 and (x,y)==tuple(q) for x,y,h in[(x,y,h) for x,y,_,h in o]): o.append((*q,min(c.min()-.35,f+5.5),f))
     return o
-def bulb(p,high): return dict(posn=p,colour=(255,244,226),intensity=3000. if high<5 else 6000.,falloff=max(16.,high*4.5),falloffExponent=8.,flags=0,cullingPlane=(0.,0.,-1.,.15),timeFlags=DAY,volIntensity=0.,volSizeScale=1.,volOuterIntensity=0.,
+def bulb(p,high): return dict(posn=p,colour=(255,244,226),intensity=14000. if high<5 else 60000.,falloff=max(22.,high*7.),falloffExponent=8.,flags=0,cullingPlane=(0.,0.,-1.,.15),timeFlags=DAY,volIntensity=0.,volSizeScale=1.,volOuterIntensity=0.,
     coronaSize=0.,volOuterExponent=1.,shadowNearClip=.1,coronaIntensity=0.,coronaZBias=.1,direction=(0.,0.,-1.),tangent=(1.,0.,0.),coneInnerAngle=10.,coneOuterAngle=80.,extents=(1.,0.,0.),shadowFadeDistance=0,
     volOuterColour=(255,255,255),flashiness=0,lightFadeDistance=0,specularFadeDistance=0,volumetricFadeDistance=0,lightType=1,groupId=0,lightHash=0)
 def step_map():

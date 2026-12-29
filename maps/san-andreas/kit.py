@@ -3,7 +3,7 @@ VI's own pieces are fetched once from the installed game into D:/SADLC/work/vi."
 import sys,os,shutil,struct,zlib
 sys.path[:0]=['D:/VDLC/ext/v2vi','D:/SADLC/tools']
 from v2vi import task,tables,vi_fetch,vi_body
-GAME=os.environ.get('GTAVI','C:/GTAVI/')      # the folder of game_scarlett_master.exe
+GAME=os.environ.get('GTAVI','C:/GTAVI/')
 EXE='D:/VDLC/converter/target/release/openrage-cli.exe'
 W='D:/SADLC/work/'
 T='D:/VDLC/ext/v2vi/tables/'

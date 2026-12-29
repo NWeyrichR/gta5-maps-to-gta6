@@ -8,6 +8,7 @@ from kit import *
 from sa import *
 from dff import *
 import mesh,numpy as np
+import doors,wires
 from v2vi import models,maps,pack,vi_body,collision,chain,dictionary_file,lights,metafile
 from v2vi.names import key64,joaat
 NAME='sa_map';OFF=np.array([1800.,5600.,.3]);B=W+'whole/';OUT=B+'out/';NEUTRAL='sa_neutral';ND=W+'neutral/'
@@ -33,15 +34,36 @@ def hollow(p):
     bl[0]=h[:0xC8]+bytes(8)+h[0xD0:];new=vi_body.stored(bl)
     if vi_body.unstored(new)!=bl: return p,'does not read back'
     open(p+'~','wb').write(new);os.replace(p+'~',p);return p,'done'
+def unshadow(p):
+    """decals cast no shadow: seen on them, a patch looks as if it floated. Bit 0x0800 of the passes at +0x3C of a material's record (docs/NATIVE-MAP.md, 12)"""
+    q=open(p,'rb').read();bl=[bytearray(b) for b in vi_body.unstored(q)];n=0;h=struct.pack('<I',0xE0B4C573)
+    for b in bl:
+        i=b.find(h)
+        while i>=0:
+            if i+0x40<=len(b) and b[i+0x39]==2: m,=struct.unpack_from('<I',b,i+0x3C);n+=1;struct.pack_into('<I',b,i+0x3C,m&~0x0800)
+            i=b.find(h,i+4)
+    if n: open(p+'~','wb').write(vi_body.stored([bytes(b) for b in bl]));os.replace(p+'~',p)
+    return n
+_flat=None
 def groups(d):
     o=collections.defaultdict(dict)
     for k in d['near']+d['far']: m,x=d['D'][d['P'][k][0]][:2];o[x].setdefault(m,1)
     return {x:sorted(m) for x,m in o.items()}
+_black=None
+def black():
+    """black.py: the triangles of the small dark rooms behind doorways where the real room stands now"""
+    global _black
+    if _black is None: f='D:/SADLC/work/interiors/black.json';_black={m:{tuple(x) for x in v} for m,v in json.load(open(f)).items()} if os.path.exists(f) else {}
+    return _black
+def dark_room(ge,out):
+    t=np.asarray(ge['tri']);c=np.round(np.asarray(ge['pos'])[t].mean(1)*100).astype(int)
+    w=np.array([not any((x+i,y+j,z+k) in out for i in(-1,0,1) for j in(-1,0,1) for k in(-1,0,1)) for x,y,z in c.tolist()],bool);return dict(ge,tri=t[w],tm=np.asarray(ge['tm'])[w])
 _g=None
 def group(a):
     """one texture file with its models -> (txd, seconds, {model: fault}, textures not found)"""
-    global _g
-    x,ms,par=a;t=time.time();done=B+'done/'+x+'.json'
+    global _g,_flat
+    if _flat is None: _flat=json.load(open(B+'flat.json')) if os.path.exists(B+'flat.json') else {}
+    x,ms,par,moving=a;t=time.time();done=B+'done/'+x+'.json'
     if os.path.exists(done): return None
     if _g is None: _g=Img(G+'models/gta3.img')
     g=_g;own=txd(g.get(x+'.txd')) if x+'.txd' in g.d else {};bad={};lost=set();box={}
@@ -76,20 +98,24 @@ def group(a):
         n='sa_'+q;out=OUT+n+'.stored.rsc'
         try:
             parts=[a for a in clump(g.get(q+'.dff')) if not re.search(r'_dam$|_vlo$',a[0])]
+            if q not in moving: parts=[(u,np.eye(4),v) for u,_,v in parts]       # San Andreas puts a plain object's parts at its middle and ignores the place written in the file; only moving ones (section anim) keep it
+            parts=[(u,e,wires.strip(v)) for u,e,v in parts]            # wires.py: VI's own wires stand there instead
+            if B.endswith('whole/') and q in black(): parts=[(u,e,dark_room(v,black()[q])) for u,e,v in parts]
+            flat={clean(t) if t else 'cayo_neutral_white' for t in _flat.get(q,())}
             for _,_,ge in parts:
                 for a in ge['mats']:
                     if a['tex']:
                         c=clean(a['tex'])
                         if c not in names: lost.add(a['tex']);c='cayo_neutral_diffuse'
                         a['tex']=c
-            p=j.tmp('gltf/%s.gltf'%n);b=mesh.gltf(parts,p,cut,'cayo_neutral_white')
+            p=j.tmp('gltf/%s.gltf'%n);b=mesh.gltf(parts,p,cut,'cayo_neutral_white',flat)
             if b is None: bad[q]='no faces';continue
             lo,hi=b;thin=hi-lo<.02
             if thin.any():                              # VI's box needs a thickness: a triangle of 2 cm at one corner
                 c=np.array([lo,lo+[.02,0,0],lo+[.02,.02,.02]],np.float32)
                 parts.append(('thick',np.eye(4),dict(pos=c,tri=np.array([[0,1,2]]),tm=np.array([0]),uv=[np.zeros((3,2),np.float32)],col=None,mats=[parts[0][2]['mats'][0]])))
-                lo,hi=mesh.gltf(parts,p,cut,'cayo_neutral_white')
-            mk.make(p,n,out);hollow(out);box[q]=(np.asarray(lo,float).tolist(),np.asarray(hi,float).tolist())
+                lo,hi=mesh.gltf(parts,p,cut,'cayo_neutral_white',flat)
+            mk.make(p,n,out);hollow(out);flat and unshadow(out);box[q]=(np.asarray(lo,float).tolist(),np.asarray(hi,float).tolist())
         except Exception as e: bad[q]=(repr(e) if not str(e) else str(e))[-160:]
     json.dump(dict(box=box,bad=bad,lost=sorted(lost),dictionary=bool(rows)),open(done+'~','w'));os.replace(done+'~',done)
     shutil.rmtree(j.folder,ignore_errors=True);return x,time.time()-t,bad,sorted(lost)
@@ -102,7 +128,8 @@ def step_models(n=5,only=None):
     for x in list(gr):                                  # a parent texture file without models of its own
         y=d['par'].get(x)
         while y: gr.setdefault(y,[]);y=d['par'].get(y)
-    todo=[(x,m,d['par']) for x,m in sorted(gr.items(),key=lambda a:-len(a[1])) if (only is None or x==only) and not os.path.exists(B+'done/'+x+'.json')]
+    moving={v[0] for v in d['D'].values() if v[5]}
+    todo=[(x,m,d['par'],moving) for x,m in sorted(gr.items(),key=lambda a:-len(a[1])) if (only is None or x==only) and not os.path.exists(B+'done/'+x+'.json')]
     say(len(gr),'groups,',sum(map(len,gr.values())),'models; to do',len(todo),'groups,',sum(len(a[1]) for a in todo),'models');k=q=0
     with Pool(int(n)) as p:
         for r in p.imap_unordered(safe,todo):
@@ -121,7 +148,7 @@ def turn(q):
     x,y,z,w=-q[0],-q[1],-q[2],q[3];n=math.sqrt(x*x+y*y+z*z+w*w) or 1;x,y,z,w=x/n,y/n,z/n,w/n
     return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
 CUBE=np.array([[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]])
-def cell(a):
+def cell(a,room=0):
     """one square of collision in world coordinates"""
     name,items=a;V=[];F=[];PR=[];nv=0
     for c,q,at0 in items:
@@ -135,7 +162,7 @@ def cell(a):
     try:
         j=Kit('c_'+name,{'template':W+'vi/bound-template.bin'});s=collision.store(j,'start',collision.template(vi_body.read(W+'vi/bound-template.bin')))
         p=j.tmp('col.json');json.dump(dict(vertices=V.tolist(),triangles=F.tolist(),materials=['v:0'],triangle_materials=[0]*len(F),primitives=PR),open(p,'w'))
-        m=j.tmp('mat.tsv');open(m,'w',newline='\n').write('v:0\t0x%X\n'%collision.SURFACE)
+        m=j.tmp('mat.tsv');open(m,'w',newline='\n').write('v:0\t0x%X\n'%(collision.SURFACE|room<<16))
         j.tool('openrage',['rpf','scan-bound-mesh',s,'0','--mesh',p,'--out',OUT+name+'.stored.rsc','--materials',m,'--primitive-extent','128'])
         shutil.rmtree(j.folder,ignore_errors=True)
     except Exception as e: return name,len(F),len(PR),str(e)[-300:]
@@ -193,12 +220,13 @@ def step_world(n=5):
     for f in g.d:
         if f.endswith('.col'):
             for c in cols(g.get(f)): C[c[0]]=c
-    use=lambda k: D[P[k][0]][0] in box
+    use=lambda k: D[P[k][0]][0] in box and not doors.closed(D[P[k][0]][0],P[k])      # doors.py: open doorways
     near,far=[k for k in d['near'] if use(k)],[k for k in d['far'] if use(k)];say('near',len(near),'far',len(far),'left out',len(d['near'])+len(d['far'])-len(near)-len(far))
     cells=collections.defaultdict(list)
     for k in near+far:                                  # a few far copies are the only ones there and have collision too
         p=P[k];c=C.get(D[p[0]][0])
-        if c is not None: cells['sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c,p[5:9],np.array(p[2:5])+OFF))
+        if c is None: continue
+        for patch,c_,q_,at in doors.parted(c,p,turn): cells[doors.key(patch) if patch is not None else 'sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c_,q_,at+OFF))      # doors.py: what lies where a room is
     good=[];tr=0
     with Pool(int(n)) as pool:
         for m,a,b,e in pool.imap_unordered(cell,sorted(cells.items(),key=lambda x:-len(x[1]))):
@@ -206,6 +234,7 @@ def step_world(n=5):
             if e: print('  ',m,a,b,e,flush=True)
             else: good.append(m)
     say(len(good),'collision files,',tr,'triangles')
+    doors.write('D:/VDLC/run/doors.life',key64,set(good));say(sum(m.startswith('sa_d_') for m in good),'patches for',len(doors.D),'doorways')
     # model types
     draw=lambda i: max(LEAST,D[i][2]*SCALE)
     ty={};far_models={D[P[k][0]][0] for k in far}
@@ -256,13 +285,17 @@ def step_pack():
     if os.path.exists(B+'airport.json'):                # airport.py: an interior alone in the sea
         q=json.load(open(B+'airport.json'));w['maps'].update(q['maps'])
         for k in('models','types','dicts'): w[k]=w[k]+[x for x in q[k] if x not in w[k]]
+    if os.path.exists(B+'wires.json'):                  # wires.py
+        q=json.load(open(B+'wires.json'));w['maps'].update(q['maps'])
+        for k in('models','types'): w[k]=w[k]+[x for x in q[k] if x not in w[k]]
     tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
+    assert 'needs' in w or len(w['types'])<=32      # the game takes about 32 types files for a map and leaves out the rest
     rows=[('sa_'+m,pack.MODEL) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]
     if os.path.exists(B+'roads.json'): rows+=[(n,0x0B) for n in json.load(open(B+'roads.json'))]
     if os.path.exists(B+'pausemap.json'): rows+=[(n,pack.DICTIONARY) for n in json.load(open(B+'pausemap.json'))]      # pausemap.py
     shutil.copyfile(ND+NEUTRAL+'.stored.rsc',OUT+NEUTRAL+'.stored.rsc')
     assert len({key64(n) for n,_ in rows})==len(rows)==len({joaat(n) for n,_ in rows}),'two names with one key'
-    rows=[dict(key='0x%016x'%key64(n),name=n,type='0x%02X'%k,types=tys if k==pack.MAP else '',body=n) for n,k in rows];rows.sort(key=lambda r:r['key'])
+    rows=[dict(key='0x%016x'%key64(n),name=n,type='0x%02X'%k,types=(','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['needs'][n])) if 'needs' in w else tys) if k==pack.MAP else '',body=n) for n,k in rows];rows.sort(key=lambda r:r['key'])
     j=Kit('pack',{'seed':W+'vi/record-schema.bin',**{r['name']:OUT+r['name']+'.stored.rsc' for r in rows}});x=pack.Archive(j,j.input('seed'));near=[r for r in rows if r['type']=='0x49'];x.add(near)
     for k in pack.SEED_FIRST: x.do('remove','--entry',k)
     x.do('drop-column','--entry',pack.SEED_COLUMN[0],'--column',pack.SEED_COLUMN[1])

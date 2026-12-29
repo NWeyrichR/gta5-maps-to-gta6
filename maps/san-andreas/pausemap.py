@@ -196,7 +196,7 @@ def one(a):
     s=tinted(s)
     open(OUT+name+'.stored.rsc','wb').write(vi_body.stored(s));return name,len(M[1]),len(M[0]),n,lost,sum(map(len,s))
 GROUND=None
-TINT={'desert':((255,176,118,255),'1e05001e')}        # the second colour of a point multiplies the first (swatch.py): VI's sand, made orange
+TINT={'desert':((255,212,172,255),'1e05001e')}        # the second colour of a point multiplies the first (swatch.py): VI's sand, made orange
 def tinted(s):
     """gives the points of these kinds their second colour and their real first one"""
     import struct

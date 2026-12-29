@@ -70,3 +70,17 @@ A crash while loading came from writing a texture key in the wrong place. The ke
 - `wire_overlay.py` and `wire_overlay.ps1` draw where every wire should be over a screenshot, one colour per tile. That showed that whole tiles were missing, not single wires.
 - `wire_types.py` compares every field of the stock records with ours and prints only the differences.
 - `burst.sh` takes six pictures of the same view, to see blinking.
+
+## Wires that are only a picture (San Andreas)
+
+GTA San Andreas has no wire geometry. It draws strips with a picture of three or four wires on them (`telewires_law`, `telewireslong`, `vgntelewires1`, ...; 301 models). `wires.py` turns them into real ones:
+
+1. For each picture the places of its wires were read off once: straight ones as a constant `u`, hanging ones as a curve `v(u)`.
+2. Each wire is laid through the strip's triangles: the part of the line inside a triangle, in picture coordinates, gives weights for its three corners, and those give a place in the world. The picture repeats, so every repeat gives a piece.
+3. Pieces are joined end to end; a strip that is there twice (once for each side) counts once.
+4. The line is cut at its poles (where it comes up and goes down again, or turns). Each span becomes a parabola as deep as the original's; a span that was dead straight gets 1.5 % of its length.
+5. One drawable for each 256 m square, with this page's shader, type and placement values. glTF counts y upwards: with the axes left as they are in the game the converter lays every square on its side, and the result looks like loose zigzags in the sky. `wires.py` therefore compares the box in the written file with the wanted one. The strips are left out of the models they came from.
+
+![Wires near Grove Street](photos/sa-wires.jpg)
+
+Result: 11706 wires, about 350 km, in 224 drawables. Looked at in Los Santos, San Fierro, Las Venturas and the desert. Not touched: barbed wire, clothes lines, fences.

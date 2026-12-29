@@ -2,6 +2,8 @@
 
 Work in progress. The tools are in [`maps/san-andreas`](../maps/san-andreas); they read an installed PC version and hold nothing of the game. How the pack gets into the game: [DLC-PACKS.md](DLC-PACKS.md).
 
+More pages: [people](PEOPLE.md), [rooms behind doors](INTERIORS.md), [six stars](STARS.md), [gangs](GANGS.md), [trains](TRAINS.md), [wires](WIRES.md), [water](WATER.md).
+
 ## Size
 
 | | |
@@ -35,7 +37,7 @@ San Andreas keeps lamps in the models ("2dfx" entries of type 0): 20,890 of them
 
 ## Order of the build
 
-`whole.py models`, `vi_roads.py`, `whole.py world`, `whole.py pack`. Every step goes on where it stopped.
+`whole.py models`, `roadnet.py`, `wires.py lines|build|map`, `whole.py world`, `whole.py pack`. Every step goes on where it stopped.
 
 ## Dark pieces in the sunlight: an empty relief slot (2026-12-28)
 
@@ -63,7 +65,7 @@ Leaf pictures have a colour where they are transparent too. San Andreas often ha
 - **What is land and what is a building?** Not the material. A model is land when nearly all that looks up in it is the lowest thing there *and* it has little wall for its floor. A roof with no floor below it is caught by the lowest point within 24 m.
 - **Do not draw the ground from the collision's triangles.** One colour and one direction for each triangle looks low poly. The ground is a grid of 8 m with smooth directions and a vote for each colour at each point; triangles are cut along the line where one colour overtakes another. The sea is one of the colours, so the coast is smooth too. Flat areas of one colour become large pieces.
 - **The file is asked for too early.** The grid of the map looks its files up once, by name (0x168BD30), before a pack of ours is open, so all cells stay empty. `tiles()` asks again for each empty cell in the game's own way: 0x4F66800 (2, name) gives the key, the second function of the cell takes it.
-- **Any colour, not only the palette.** Each point has a second colour, always white in the game's own tiles. It multiplies the first one: palette code `3c05003c` (plain white) with it gives exactly that colour, a ground code with it keeps the shading. The desert is the game's sand (`1e05001e`) times 255,176,118. `swatch.py` makes a chart of both in the sea.
+- **Any colour, not only the palette.** Each point has a second colour, always white in the game's own tiles. It multiplies the first one: palette code `3c05003c` (plain white) with it gives exactly that colour, a ground code with it keeps the shading. The desert is the game's sand (`1e05001e`) times 255,212,172 (255,176,118 at first, which was too strong). `swatch.py` makes a chart of both in the sea.
 - **Limits.** The game's own tiles have up to 222 parts; ours have up to 500 and are drawn without fault.
 - **Icons without a script.** `BLIP_ADD_FOR_COORDS` enters the icon as the calling script's own (0xD3B910) and crashes when there is no script. 0x29E9930 (result, style, place) makes the icon only; its number is at +0x10. `SET_BLIP_SPRITE` and `_BLIP_SET_TEXT_BY_HASH` work on it, `DOES_BLIP_EXIST` needs a script.
 
