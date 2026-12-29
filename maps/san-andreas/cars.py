@@ -27,7 +27,7 @@ ITEM='''        <Item>
 '''
 CUSTOM='hash_54c819100a6480bb'                                                                                    # vehiclemodelsets_custom: the lists that the police's dispatch asks for (data/dispatch: unit -> vehicle group -> list)
 SETS=r'    <Item type="CAmbientVehicleModelSet">\n.*?\n    </Item>\n';ENTRY=r'        <Item>\n          <Name value="(\d+)"/>.*?\n        </Item>\n'
-STANIER=0xbf0a70c52349c98f;BUILD='6173E1B9'                                                                          # Vapid Stanier G2 with VI's own police paint and lights: the closest to San Andreas' patrol car
+STANIER=0xbf0a70c52349c98f;BUILD='6173E1B9';PICKUP=0x9f29df31fb88898f                                                                          # Vapid Stanier G2 with VI's own police paint and lights: the closest to San Andreas' patrol car
 def POLICE():
     x=open(L+'xml/%s.xml'%CUSTOM,encoding='utf-8').read();return next(m[0] for m in re.finditer(ENTRY,x,re.S) if int(m[1])==STANIER and 'hash_'+BUILD in m[0])
 def dispatch():
@@ -38,6 +38,14 @@ def dispatch():
         if name not in U or not k or not all(c in('cars_sedan','cars_muscle','cars_suv','cars_pickup') for c in k): return m[0]
         if not re.search(r'<hash_F9639B06>',m[0]): return m[0]                                                       # without a build of its own: no police car
         n.append(name);i=[q for q in re.finditer(ENTRY,m[0],re.S)];return m[0][:i[0].start()]+car+m[0][i[-1].end():]
+    # most lists have no build of their own for the police: a tag, POLICE, gives paint and lights. Modern road cars among them become the same patrol car, pickups VI's own police pickup of 1995
+    pick=next(m[0] for m in re.finditer(ENTRY,x,re.S) if int(m[1])==PICKUP and '<Item>POLICE</Item>' in m[0]);t=collections.Counter()
+    def tagged(m):
+        c,y,_=A.get(int(m[1]),(None,None,None))
+        if not (c or '').startswith('cars_') or not y or y<=YEAR or '<Item>POLICE</Item>' not in m[0]: return m[0]
+        t[c]+=1;w=re.search(r'\n          <hash_18514390 value="[^"]+"/>',m[0]);new=pick if c=='cars_pickup' else car;return re.sub(r'\n          <hash_18514390 value="[^"]+"/>',lambda _:w[0],new,count=1) if w else new
+    def detectives(m): return re.sub(ENTRY,lambda e:'',m[0],flags=re.S).replace('<hash_B6B16457>\n','<hash_B6B16457>\n'+car,1) if '<Name>hash_190EC688</Name>' in m[0] else m[0]
+    x=re.sub(ENTRY,tagged,x,flags=re.S);x=re.sub(SETS,detectives,x,flags=re.S);print('tagged',dict(t))
     x=re.sub(SETS,one,x,flags=re.S);open(N+'sa_vehcustom.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'sa_vehcustom.xml',N+'sa_vehcustom','--like',L+'pop/'+CUSTOM);print('patrol cars in',len(n),'lists',n)
 def write():
     print('period models',len(OLD),collections.Counter(OLD.values()).most_common());n=collections.Counter();R=random.Random(1992)

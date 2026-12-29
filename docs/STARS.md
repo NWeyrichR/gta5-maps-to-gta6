@@ -26,4 +26,10 @@ Three separate reasons, each of which looks the same from outside:
 
 ## Seen in the game
 
-Four stars with SWAT and six with soldiers, Rhino, APC and Patriots. The helicopter of the third star has not been seen on its own.
+Four stars with SWAT and six with soldiers, Rhino, APC and Patriots. Three stars, watched for 90 s in Los Santos: patrol cars after about 30 s, the police helicopter hovering 45 m away after about 40 s, then an officer arrested the player on foot, who was set free on the steps of the nearest station.
+
+## The right patrol car
+
+The lists of vehicles mark police cars in two ways: some entries name a build of their own, most only carry the tag `POLICE` (key `hash_CDAA76F1`). Changing the first kind alone let a sedan of 2019 through. `cars.py` changes both, 174 tagged entries: road cars become one patrol car, pickups VI's police pickup of 1995. VI has no police version of the '95 Impaler SZ: none of its entries carries the tag, and its one unnamed build turned out to be civil. The Stanier stands in.
+
+A test place has to be above the ground. A player put a few metres under it swims below the map, and that looks like a hole in the collision.
