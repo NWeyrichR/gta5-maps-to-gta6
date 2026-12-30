@@ -54,7 +54,7 @@ def build(name):
         if kind=='VEC3': x.update(min=a.min(0).tolist(),max=a.max(0).tolist())
         d['accessors'].append(x);return len(d['accessors'])-1
     for k,a in dict(POSITION=P[K],NORMAL=N[K],TANGENT=np.c_[t,g][K],TEXCOORD_0=r['uv'][K]).items(): p['attributes'][k]=add(a,'VEC%d'%a.shape[1])
-    for k,v in(('TEXCOORD_1',(0,1)),('TEXCOORD_2',(0,1)),('COLOR_0',(1,1,1,1)),('COLOR_1',(1,1,1,1)),('COLOR_2',(0,0,0,0))): p['attributes'][k]=add(np.tile(np.array(v,'<f4'),(HOSTPOINTS,1)),'VEC%d'%len(v))
+    for k,v in(('TEXCOORD_1',(0,1)),('TEXCOORD_2',(0,1)),('COLOR_0',(1,1,1,1)),('COLOR_1',(1,1,1,1)),('COLOR_2',(1,1,1,1))): p['attributes'][k]=add(np.tile(np.array(v,'<f4'),(HOSTPOINTS,1)),'VEC%d'%len(v))
     p['indices']=add(T.ravel(),'SCALAR',5125)
     h=json.load(open(W+'diaz.gltf'));p['extras']=h['meshes'][0]['primitives'][0]['extras'];d['materials']=h['materials'];p['material']=0;d['buffers'][0]['byteLength']=len(D);open(js[:-5]+'.bin','wb').write(D)
     HP,HU=attr(W+'diaz.gltf');done=[];hj=json.load(open(W+'diaz.gltf'));a=hj['accessors'][hj['meshes'][0]['primitives'][0]['indices']];o=hj['bufferViews'][a['bufferView']].get('byteOffset',0)+a.get('byteOffset',0)

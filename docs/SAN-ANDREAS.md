@@ -2,7 +2,7 @@
 
 Work in progress. The tools are in [`maps/san-andreas`](../maps/san-andreas); they read an installed PC version and hold nothing of the game. How the pack gets into the game: [DLC-PACKS.md](DLC-PACKS.md).
 
-More pages: [people](PEOPLE.md), [rooms behind doors](INTERIORS.md), [six stars](STARS.md), [gangs](GANGS.md), [trains](TRAINS.md), [wires](WIRES.md), [water](WATER.md).
+More pages: [people](PEOPLE.md), [rooms behind doors](INTERIORS.md), [six stars](STARS.md), [gangs](GANGS.md), [trains](TRAINS.md), [wires](WIRES.md), [water](WATER.md), [moving things](ANIMATED.md).
 
 ## Size
 

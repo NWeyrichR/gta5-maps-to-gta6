@@ -1,5 +1,6 @@
 """interiors.py [models|world|pack] : San Andreas' interiors as GTA VI's own interiors: rooms that are seen through their doorway only (docs/INTERIORS.md).
 Each has two files: its definition (rooms, the doorway as a portal, its pieces) and a small map that says where it stands. Result: pack sa_int"""
+import aloft
 import sys,subprocess
 from airport import *
 import airport,whole,doors
@@ -194,7 +195,7 @@ SET=0xd6a799f9
 def spin(deg): a=math.radians(deg)/2;return (0.,0.,math.sin(a),math.cos(a))
 def times(a,b):
     x,y,z,w=a;X,Y,Z,W_=b;return (w*X+x*W_+y*Z-z*Y,w*Y-x*Z+y*W_+z*X,w*Z+x*Y-y*X+z*W_,w*W_-x*X-y*Y-z*Z)
-def definition(name,ents,lo,hi,n_=None,extra=(),sets=()):
+def definition(name,ents,lo,hi,n_=None,extra=(),sets=(),aloft_=False):
     """the types file with the one interior. ents: [(model, place in its own space, SA's turn)]"""
     q=I_[name];n_=n_ or 'sa_int_'+name.lower();m=metafile.parse(vi_body.read(W+'int/plg/in/hash_281566833493519d'));T={k:b for k,b in reversed(m.blocks)}
     e=b''
@@ -206,7 +207,9 @@ def definition(name,ents,lo,hi,n_=None,extra=(),sets=()):
         if k: struct.pack_into('<fII',x,0x30,1.,0xD3312364,0);struct.pack_into('<QHH',x,0x50,8,len(ents),len(ents))
         rooms+=bytes(x)
     s=np.array([1.,0.,0.])*q['half'];u=np.array([0,0,q['high']]);c=np.zeros(3)      # the doorway is the interior's own zero. Seen from outside its corners run against the clock
-    co=[c+s,c-s,c-s+u,c+s+u];po=bytearray(T[PORTAL][:88]);struct.pack_into('<Q',po,0,key64(n_+'/door'));struct.pack_into('<4I',po,8,1,0,0,0);assert struct.unpack_from('<Q',po,0x38)[0]==10;struct.pack_into('<QHH',po,0x38,7,4,4)
+    co=[c+s,c-s,c-s+u,c+s+u]
+    if aloft_: co=[np.array(v,float) for v in((hi[0],0,lo[2]),(lo[0],0,lo[2]),(lo[0],0,hi[2]),(hi[0],0,hi[2]))]      # through the windows too: outside is only drawn where a portal shows it, and up there the whole front may be one
+    po=bytearray(T[PORTAL][:88]);struct.pack_into('<Q',po,0,key64(n_+'/door'));struct.pack_into('<4I',po,8,1,0,0,0);assert struct.unpack_from('<Q',po,0x38)[0]==10;struct.pack_into('<QHH',po,0x38,7,4,4)
     x=bytearray(T[MLO][:0x220]);h=joaat(n_);struct.pack_into('<Q',x,8,key64(n_))
     for o in(0x74,0x78,0x80): assert struct.unpack_from('<I',x,o)[0]==0xF240B845;struct.pack_into('<I',x,o,h)
     struct.pack_into('<3f3f3ff',x,0x40,*lo,*hi,*[(i+j)/2 for i,j in zip(lo,hi)],math.dist(lo,hi)/2);struct.pack_into('<f',x,0x38,80.)
@@ -292,7 +295,7 @@ def step_world():
         for f in im.d:
             if f.endswith('.col'):
                 for c in cols(im.get(f)): C[c[0].lower()]=c
-    T_={'types-am_beach.bin':W+'vi/types-am_beach.bin'};classes=lights.classes_of(Kit('lt_i',T_),list(T_));lit=set();R=dict(models=set(),types=[],maps={},cols=[]);ty={};T={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};DO=[];conj=lambda q: (-q[0],-q[1],-q[2],q[3])
+    T_={'types-am_beach.bin':W+'vi/types-am_beach.bin'};classes=lights.classes_of(Kit('lt_i',T_),list(T_));lit=set();MORE={};R=dict(models=set(),types=[],maps={},cols=[]);ty={};MOULD={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};DO=[];conj=lambda q: (-q[0],-q[1],-q[2],q[3])
     ALB=json.load(open(IN+'albedo.json'))
     for num,(name,(_,at0,deg,gone,half),copy) in enumerate(PL):
         q=I_[name];Q,zero=own_space(q);co=[];E=[];lo,hi=np.full(3,1e9),np.full(3,-1e9);tr=[];none=0
@@ -308,22 +311,28 @@ def step_world():
             if len(c[6]):                                   # the ground of the little room behind the doorway goes as its walls do
                 f=np.asarray(c[6]).reshape(-1,3);f=f[~beyond(((np.asarray(c[5])@M.T+np.array(p[2:5])-zero)@Q.T)[f],q['half'],q['high'])]
                 T=((np.asarray(c[5])@M.T+np.array(p[2:5])-zero)@Q.T)[f];over=T[:,:,1].max(1)>.05       # the room ends at its doorway's plane, as its picture does (portal.rs): beyond it is the street
-                T=list(T[~over])+(doors.split(T[over],(-1e4,-1e4,-1e4),(1e4,.05,1e4))[1] if over.any() else [])
+                far=[t for a_,b_ in((-1e4,-WIDE),(WIDE,1e4)) for t in doors.split(T[over],(a_,.05,-1e4),(b_,1e4,1e4))[1]] if over.any() else []      # but for what the room has beyond that plane to the left and right of the doorway
+                T=list(T[~over])+(doors.split(T[over],(-1e4,-1e4,-1e4),(1e4,.05,1e4))[1] if over.any() else [])+far
                 c[5]=(np.array(T).reshape(-1,3)@Q+zero-np.array(p[2:5]))@M;c[6]=np.arange(3*len(T)).reshape(-1,3)
-            c[4]=[b for b in c[4] if not (lambda v: v[:,1].min()>.02)((np.array([[b[i>>k&1][k] for k in range(3)] for i in range(8)])@M.T+np.array(p[2:5])-zero)@Q.T)]
+            c[4]=[b for b in c[4] if not (lambda v: v[:,1].min()>.02 and np.abs(v[:,0]).min()<WIDE)((np.array([[b[i>>k&1][k] for k in range(3)] for i in range(8)])@M.T+np.array(p[2:5])-zero)@Q.T)]
             co.append((c,r,at))                             # its own space and its own name: the game finds the collision of an interior by the interior's name (0x1744930) and puts a copy where it stands
         if not E: print(name,'EMPTY');continue
-        hi=np.maximum(hi,[.8,0,2.6]);lo=np.minimum(lo,[-.8,-1.,0.]);nm='sa_int_%s_%d'%(name.lower(),num);n_=definition(name,E,lo.tolist(),hi.tolist(),nm);h,nl=house_lamps(n_,E,np.concatenate(tr),box,lo,hi,classes,ALB[name]);lit.add(h);volume(n_,lo,hi);r=cell((n_,co),1)
+        up=aloft.height(at0) if aloft.chosen(at0) else 0.
+        if up: co.append((['','','',[],[((-q['half']-.8,-.2,-.2),(q['half']+.8,1.5,-.01),0)],np.zeros((0,3)),np.zeros((0,3),int),np.zeros(0,int)],(0.,0.,0.,1.),np.zeros(3)))      # aloft: a doorstep
+        hi=np.maximum(hi,[.8,0,2.6]);lo=np.minimum(lo,[-.8,-1.,0.]);nm='sa_int_%s_%d'%(name.lower(),num);n_=definition(name,E,lo.tolist(),hi.tolist(),nm,aloft_=bool(up));h,nl=house_lamps(n_,E,np.concatenate(tr),box,lo,hi,classes,ALB[name]);lit.add(h);volume(n_,lo,hi);r=cell((n_,co),1)
         print('%3d %-9s %3d pieces, %d without collision, %d lamps, collision %s'%(num,name,len(E),none,nl,r[1:]),flush=True)
         R['types'].append(n_+'.ityp');R['models']|={a[3:] for a,_,_ in E};R['cols'].append(n_)
-        nm=standing(n_,np.array(at0)+OFF,deg,lo,hi,n_+'_at');R['maps'][nm]=1;DO.append(dict(room=name,map=nm,types=n_+'.ityp',at=(np.array(at0)+OFF).tolist(),deg=deg,half=q['half'],high=q['high'],lo=lo.tolist(),hi=hi.tolist(),gone=gone,sa=at0))
+        nm=standing(n_,np.array(at0)+OFF+[0,0,up],deg,lo,hi,n_+'_at');R['maps'][nm]=1
+        if up:                                              # aloft.py: the room stands high above; at the door is its picture, the same without collision and without a file of its inside
+            pic=definition(name,E,lo.tolist(),hi.tolist(),n_+'_p');h,_=house_lamps(pic,E,np.concatenate(tr),box,lo,hi,classes,ALB[name]);lit.add(h);R['types'].append(pic+'.ityp');R['maps'][standing(pic,np.array(at0)+OFF,deg,lo,hi,pic+'_at')]=1;MORE[pic+'_at']=pic+'.ityp'
+        DO.append(dict(up=up,room=name,map=nm,types=n_+'.ityp',at=(np.array(at0)+OFF).tolist(),deg=deg,half=q['half'],high=q['high'],lo=lo.tolist(),hi=hi.tolist(),gone=gone,sa=at0))
     df=[]
     for m,i in sorted(ty.items()):
         if m not in R['models']: continue
         lo,hi=box[m];n_='sa_'+m;x='rm_'+D[i][1]
         df.append(dict(name=n_,texture_dictionary='0x%016X'%key64(dic(x) if x in dicts else NEUTRAL),lodDist=120.,hdTextureDist=60.,flags=maps.TYPE_FLAGS|(0x10000 if D[i][3]&TWO_SIDED else 0),specialAttribute=0,bbMin=lo,bbMax=hi,bsCentre=[(u+v)/2 for u,v in zip(lo,hi)],bsRadius=math.dist(lo,hi)/2,physicsDictionary='0x%08X'%joaat(n_),assetType=maps.DRAWABLE))
-    j=Kit('types_int',T);b,_=lights.carriers(open(maps._types(j,'sa_types_int.ityp',df),'rb').read(),lit,classes);open(IN+'out/sa_types_int.ityp.stored.rsc','wb').write(b);R['types'].append('sa_types_int.ityp')
-    used={'rm_'+D[i][1] for m,i in ty.items()};json.dump(dict(R,needs={d['map']:[d['types'],'sa_types_int.ityp'] for d in DO},models=sorted(R['models']),dicts=sorted(x for x in dicts if x in used),par={}),open(IN+'world.json','w'));json.dump(DO,open(IN+'doors.json','w'));say(len(R['cols']),'rooms',len(DO),'places',len(R['models']),'models')
+    j=Kit('types_int',MOULD);b,_=lights.carriers(open(maps._types(j,'sa_types_int.ityp',df),'rb').read(),lit,classes);open(IN+'out/sa_types_int.ityp.stored.rsc','wb').write(b);R['types'].append('sa_types_int.ityp')
+    used={'rm_'+D[i][1] for m,i in ty.items()};json.dump(dict(R,needs={**{d['map']:[d['types'],'sa_types_int.ityp'] for d in DO},**{k:[v,'sa_types_int.ityp'] for k,v in MORE.items()}},models=sorted(R['models']),dicts=sorted(x for x in dicts if x in used),par={}),open(IN+'world.json','w'));json.dump(DO,open(IN+'doors.json','w'));say(len(R['cols']),'rooms',len(DO),'places',len(R['models']),'models')
 def step_pack():
     whole.B,whole.OUT,whole.NAME=IN,IN+'out/','sa_int';whole.NEUTRAL='sa_int_neutral'
     shutil.copyfile(ND+'sa_neutral.stored.rsc',IN+'out/sa_int_neutral.stored.rsc');_c=shutil.copyfile
@@ -343,6 +352,7 @@ def step_pack():
         if len(a)>2 and a[0].isdigit() and 'headerless metadata' in l: at[a[1].upper()]=a[0]
     for n_ in w['cols']: put(at['0X%016X'%key64(n_)],0x14BB5EE5D9F29CA6,struct.pack('<Q',key64(n_)))
     for nm in w['maps']:
+        if not nm.endswith('_at'): continue                 # a street aloft (aloft.py): no interior
         m=metafile.parse(b''.join(vi_body.unstored(open(IN+'out/'+nm+'.stored.rsc','rb').read())));r,x=m.blocks[0][1],m.blocks[1][1];a,b,t,k,g=r[0xB0:0xBC],r[0xC0:0xCC],x[0x10:0x20],x[0x20:0x28],x[8:16]
         cell_=g+bytes(8)+x[0xB0:0xB4]+x[0x44:0x48]+k+x[0x38:0x44]+a+b+t+struct.pack('<3I',0xC718,0,1)
         # the first word: 1 = the interior goes to a second list, which the question "which room is this" (0x4DECEA0) leaves out

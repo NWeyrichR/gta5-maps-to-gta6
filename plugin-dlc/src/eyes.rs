@@ -9,24 +9,35 @@ const SEES: usize = 0x3C0_D220; // HAS_ENTITY_CLEAR_LOS_TO_COORD (entity, place,
 const CRIMES: [u32; 5] = [0xBA43_73BD, 0xED68_B0D1, 0x55C7_0507, 0x5C17_2FE7, 0xAEDE_8E35];
 struct Camera { at: [f32; 3], turn: f32 }
 #[derive(Default)]
-struct State { read: bool, next: u64, cameras: Vec<Camera>, seen: f32, quiet: u64, there: bool }
-static STATE: Mutex<State> = Mutex::new(State { read: false, next: 0, cameras: Vec::new(), seen: 0.0, quiet: 0, there: false });
+struct State { read: bool, next: u64, due: u64, cameras: Vec<Camera>, seen: f32, quiet: u64, there: bool }
+static STATE: Mutex<State> = Mutex::new(State { read: false, next: 0, due: 0, cameras: Vec::new(), seen: 0.0, quiet: 0, there: false });
 const HIGH: f32 = 4.6; // of a camera's eye over the ground
 const FAR: f32 = 45.0;
 const STARS: usize = 5; // as San Andreas gives in its bases
 
-/// The points of that many stars, the way the game itself gives them: then its own look at what level they make, which tells screen and police
-pub unsafe fn stars(me: [u64; 16], n: usize) -> Option<(i32, i32)> {
-    let base = BASE.load(Relaxed);
-    let find: extern "system" fn(*const u64) -> usize = std::mem::transmute(base + 0x526_E340);
-    let owner: extern "system" fn(usize) -> usize = std::mem::transmute(base + 0x53_C150);
-    let points: extern "system" fn(usize, i32) = std::mem::transmute(base + 0x1AB_E650);
-    let look: extern "system" fn(usize, u32) = std::mem::transmute(base + 0x9B_1440);
-    let cell = Cells(me);
-    let p = owner(find(cell.0.as_ptr()));
-    if p == 0 { return None; }
-    if n > 0 { points(p, [0, 1, 400, 1000, 5000, 9500, 16000][n.min(6)] + 40); look(p, 1); }
-    Some((get::<i32>(p + 0x5F28)?, get::<i32>(p + 0x5F2C)?))
+/// That many stars for the crime just reported. The law opens its case a moment after the report; points given before that leave the case at one star and nobody comes. So the wish waits for `eyes`, which raises the
+/// case itself (0x3E91DB0, as the scripts do) once it stands
+pub fn stars(n: usize) { WISH.store(n as u32, Relaxed); }
+static WISH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+unsafe fn wish(s: &mut State, now: u64, me: [u64; 16]) {
+    let n = WISH.load(Relaxed);
+    if n == 0 { s.due = 0; return; }
+    if s.due == 0 { s.due = now + 1500; return; }
+    if now < s.due { return; }
+    timed(0x3E9_1DB0, &[me[0], me[1], n as u64]);
+    sighted(me);
+    WISH.store(0, Relaxed);
+    s.due = 0;
+    log(&format!("stars wished {n}, now {}", timed(0x3E8_85A0, &[me[0], me[1]])[0] as i32));
+}
+/// The streets empty as the stars rise, as in San Andreas. It is not only for the look: the law's vehicles take their places from the same store as the traffic, and in a full street one car of them came in a minute
+unsafe fn streets(me: [u64; 16]) {
+    static LAST: AtomicUsize = AtomicUsize::new(0);
+    let n = (timed(0x3E8_85A0, &[me[0], me[1]])[0] as u32 as usize).min(6);
+    if LAST.swap(n, Relaxed) == n { return; }
+    let most = [1.0f32, 0.9, 0.7, 0.5, 0.35, 0.2, 0.1][n];
+    timed(0x4A9_28F0, &[most.to_bits() as u64]); // the most the density of the moving traffic may be
+    log(&format!("{n} stars: traffic at most {most}"));
 }
 /// Tells the law of a crime of the player's
 pub unsafe fn crime(me: [u64; 16], at: [f32; 3], what: u32, set: &[usize]) {
@@ -50,6 +61,8 @@ pub unsafe fn eyes(now: u64, me: [u64; 16], at: [f32; 3]) {
     let Ok(mut s) = STATE.try_lock() else { return };
     if now < s.next { return; }
     s.next = now + 200;
+    wish(&mut s, now, me);
+    streets(me);
     if !s.read {
         s.read = true;
         s.cameras = std::fs::read_to_string(here().join("vdlc_cameras.txt")).unwrap_or_default().lines().filter_map(|l| {
@@ -87,7 +100,7 @@ pub unsafe fn eyes(now: u64, me: [u64; 16], at: [f32; 3]) {
             let (dx, dy) = (at[0] - q[0], at[1] - q[1]);
             let far = dx.hypot(dy);
             if far > 32.0 { continue; }
-            let faces = f32::from_bits(timed(0x3C0_9ED0, &[e[0], e[1]])[0] as u32);
+            let faces = f32::from_bits(timed(0x3C0_9ED0, &[e[0], e[1]])[0] as u32).to_degrees(); // radians
             if far > 3.0 && off((-dx).atan2(dy).to_degrees(), faces) > 75.0 { continue; }
             let v = vector(q[0], q[1], q[2] + 0.65);
             if timed(SEES, &[me[0], me[1], v[0], v[1], 1, 1])[0] as u8 & 1 == 1 { by = Some(format!("soldier at {far:.0} m")); break; }
@@ -107,7 +120,7 @@ pub unsafe fn eyes(now: u64, me: [u64; 16], at: [f32; 3]) {
     s.quiet = now + 8000;
     crime(me, at, CRIMES[0], &[0x8F]); // 0x8F: the law knows of it at once, and who it was
     let had = timed(0x3E8_85A0, &[me[0], me[1]])[0] as i32;
-    if had < STARS as i32 { log(&format!("seen by {by}: {:?}", stars(me, STARS))); }
+    if had < STARS as i32 { log(&format!("seen by {by}")); stars(STARS); }
     sighted(me);
 }
 const SOLDIER: u64 = 0x8E56_118D_0FDD_776D; // the model sa_army

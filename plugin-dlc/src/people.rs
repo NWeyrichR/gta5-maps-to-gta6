@@ -61,12 +61,38 @@ unsafe fn promises() -> Vec<(u32, u64, u64)> {
 }
 const FIND: usize = 0x75_E940; // (out 12 bytes, number of a model, name of one of its outfits) -> a hold of that outfit
 const DRESS: usize = 0x279_7AE0; // (out, person, 2, hold, 0, 16 bytes of zero): loads the outfit, then puts it on; the game does the same at 0x21096D2
-const JASON: usize = 0xAB5_6E38; // -> the player's person
+const SIZE: usize = 0x4E7_26B0; // a person's number -> their part with the size: +0x30 the factor, from +0x1CC of their line in the list of people
+pub const JASON: usize = 0xAB5_6E38; // -> the player's person
 const WORN: usize = 0x3E8_55A0; // _GET_EQUIPPED_OUTFIT_FOR_PED (identity) -> the name of the outfit
 const MODEL_OF: usize = 0x3C0_A460; // GET_ENTITY_MODEL
 /// vdlc_player.txt: "<key of the player's person> <key of the person to look like> <name of its outfit>". Looked at once a second, so it also holds after a death, a load or a change
 /// of clothes by a script; the other player keeps her looks
+/// The game makes the player as Jason; until CJ is on, for a few seconds after a load, a death or an arrest, nobody is to be seen instead of a Jason inside CJ.
+/// Whatever happens, after 15 s the player is shown.
+unsafe fn veil(me: [u64; 2], who: u64, name: u32, now: u64) {
+    static S: std::sync::Mutex<(u64, u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0, 0)); // the person hidden, since, dressed since, next look
+    let Ok(mut s) = S.try_lock() else { return };
+    if me[0] == 0 || now < s.3 { return; }
+    s.3 = now + 50;
+    let worn = native(WORN, &me)[0] as u32;
+    let jason = native(MODEL_OF, &me)[0] == who && worn != name;
+    if s.0 != me[1] || s.1 == u64::MAX && jason { // a new person, or the same one that was dressed again
+        if !jason { return; }
+        *s = (me[1], now, 0, s.3);
+        native(VISIBLE, &[me[0], me[1], 0]);
+        log(&format!("veil: the player is hidden, wears {worn:x}"));
+    }
+    if s.1 >= u64::MAX - 1 { return; } // shown already; MAX - 1: still a Jason, but time was up
+    if jason { s.2 = 0 } else if s.2 == 0 { s.2 = now }
+    if s.2 != 0 && now > s.2 + 400 || now > s.1 + 15_000 {
+        native(VISIBLE, &[me[0], me[1], 1]);
+        log(&format!("veil: shown after {} ms, wears {worn:x}", now - s.1));
+        s.1 = if jason { u64::MAX - 1 } else { u64::MAX };
+    }
+}
+const VISIBLE: usize = 0x3C1_4F80; // SET_ENTITY_VISIBLE (identity, yes or no)
 unsafe fn looks(me: [u64; 2], l: &mut Vec<Wanted>) {
+    if study_without("looks") { return; }
     static FILE: std::sync::OnceLock<Option<(u64, u64, u32)>> = std::sync::OnceLock::new();
     let Some((who, like, name)) = *FILE.get_or_init(|| {
         let t = std::fs::read_to_string(here().join("vdlc_player.txt")).ok()?;
@@ -75,6 +101,7 @@ unsafe fn looks(me: [u64; 2], l: &mut Vec<Wanted>) {
     }) else { return };
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let now = GetTickCount64();
+    veil(me, who, name, now);
     if now < NEXT.load(Relaxed) || me[0] == 0 || l.iter().any(|p| p.player && p.made == 0) { return; }
     NEXT.store(now + 1000, Relaxed);
     let (model, worn) = (native(MODEL_OF, &me)[0], native(WORN, &me)[0] as u32);
@@ -141,6 +168,8 @@ pub unsafe fn tick(script: u32) {
     LAST.store(GetTickCount64(), Relaxed);
     let handler: extern "system" fn() -> usize = std::mem::transmute(base + HANDLER);
     if handler() == 0 { return; }
+    patrol::crews(|| promises().first().map_or(0, |x| x.0));
+    cheats::gifts(|| promises().first().map_or(0, |x| x.0));
     let me = native(PLAYER_PED_ID, &[]);
     looks([me[0], me[1]], &mut l);
     let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
@@ -169,6 +198,10 @@ pub unsafe fn tick(script: u32) {
             find(hold.as_mut_ptr(), n, p.wear);
             let me = get::<usize>(base + JASON).unwrap_or(0);
             let ok = hold[0] != 0 && me != 0;
+            // Jason's line in the list of people says 1.027 times as tall, 1.87 m; CJ is 1.82 m in San Andreas, as our body is with 1
+            let size: extern "system" fn(u32) -> usize = std::mem::transmute(base + SIZE);
+            if let Some(kind) = get::<usize>(me + 0x20) { if writable(kind + 0x1CC, 4) { *((kind + 0x1CC) as *mut f32) = 1.0; } }
+            if let Some(now) = get::<u32>(me + 0x9C).map(|e| size(e)) { if writable(now + 0x30, 4) { *((now + 0x30) as *mut f32) = 1.0; } }
             if ok { dress(out.as_mut_ptr(), me, 2, hold.as_mut_ptr(), 0, none.as_mut_ptr()); }
             p.made = 3;
             log(&format!("the player wears {:x} of {:x}: {ok} (model {n:x}, {hold:x?}, {out:x?}), after {} ms", p.wear, p.key, GetTickCount64() - p.since));

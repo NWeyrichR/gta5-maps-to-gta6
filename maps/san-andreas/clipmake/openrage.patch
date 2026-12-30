@@ -1,0 +1,58 @@
+diff --git a/crates/domain/or-interchange/src/gltf/read.rs b/crates/domain/or-interchange/src/gltf/read.rs
+index b52fab9..235d4b3 100644
+--- a/crates/domain/or-interchange/src/gltf/read.rs
++++ b/crates/domain/or-interchange/src/gltf/read.rs
+@@ -82,14 +82,14 @@ fn beyond_of(text: &str) -> Beyond {
+ /// The attributes of a primitive that the reader makes no channel of, other than a fifth influence.
+ ///
+ /// ⚠ `TEXCOORD_n` and `COLOR_n` are read from nought upward until one is missing, so one past a
+-/// gap is not read, and neither is any past the eighth and the second.
++/// gap is not read, and neither is any past the eighth and the third.
+ fn unread(attributes: &BTreeMap<String, Value>) -> impl Iterator<Item = &str> {
+     let run = |prefix: &str, most: usize| {
+         (0..most)
+             .take_while(|n| attributes.contains_key(&format!("{prefix}{n}")))
+             .count()
+     };
+-    let (uvs, colours) = (run("TEXCOORD_", 8), run("COLOR_", 2));
++    let (uvs, colours) = (run("TEXCOORD_", 8), run("COLOR_", 3));
+     attributes.keys().map(String::as_str).filter(move |a| {
+         let ordinal = |prefix: &str| a.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
+         match *a {
+@@ -800,7 +800,7 @@ fn read_primitive(
+         );
+     }
+     let stated = rage_extra(primitive, "colourChannels");
+-    for ordinal in 0..2usize {
++    for ordinal in 0..3usize {
+         let Some(&accessor) = primitive.attributes.get(&format!("COLOR_{ordinal}")) else {
+             break;
+         };
+diff --git a/crates/io/or-io/src/gta6/anim/write/replace.rs b/crates/io/or-io/src/gta6/anim/write/replace.rs
+index 67ec344..8441648 100644
+--- a/crates/io/or-io/src/gta6/anim/write/replace.rs
++++ b/crates/io/or-io/src/gta6/anim/write/replace.rs
+@@ -107,11 +107,13 @@ pub fn tracks_of(animation: &Animation, times: &[f32]) -> Result<Vec<ReplaceTrac
+         .collect()
+ }
+ 
+-/// The type a DOF added for `track` takes: a rotation's, or a three-float vector's.
++/// The type a DOF added for `track` takes: a rotation's, a three-float vector's or one float's.
+ fn kind_of(track: u32) -> Option<u32> {
+     match track_name(track)? {
+         "boneRotation" => Some(0),
+         "boneTranslation" | "boneScale" => Some(2),
++        // one float; every sliding track of the game's own light signs is of this type
++        "shaderSlideU" | "shaderSlideV" => Some(4),
+         _ => None,
+     }
+ }
+@@ -167,7 +169,7 @@ fn matched(animation: &Animation, with: &Replacement) -> Result<Matched, AnimErr
+         }
+         let kind = kind_of(track.track).ok_or_else(|| {
+             unwritten(format!(
+-                "a {label} track is added by no rule here: only boneRotation, boneTranslation and boneScale are"
++                "a {label} track is added by no rule here: only bone tracks and shaderSlideU and V are"
+             ))
+         })?;
+         let at = dofs.partition_point(|d| (d.track, d.id) < (track.track, track.id));

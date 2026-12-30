@@ -1,7 +1,7 @@
 """mesh.py: a San Andreas model as the glTF that v2vi's model writer takes, and its textures as pictures.
 San Andreas keeps no normals for map models: they are computed here, smooth over edges below 40 degrees."""
 import json,struct,zlib,os,numpy as np
-OPAQUE,CUTOUT,DECAL='E4DF46D5','4FA432A7','A4F28A79'                 # V shaders that v2vi's table turns into VI's standard and cut-out materials
+GLOW='8F245469';OPAQUE,CUTOUT,DECAL='E4DF46D5','4FA432A7','A4F28A79'                 # V shaders that v2vi's table turns into VI's standard and cut-out materials
 def normals(P,T,angle=40.):
     """-> corner normals (faces x 3 x 3): the area-weighted mean of the faces at one place that lie within the angle"""
     a,b,c=P[T[:,0]],P[T[:,1]],P[T[:,2]];F=np.cross(b-a,c-a);L=np.linalg.norm(F,axis=1);U=F/np.maximum(L,1e-12)[:,None]
@@ -67,11 +67,11 @@ def bleed(px):
         i=np.minimum(np.arange(b.shape[0])*c.shape[0]//b.shape[0],c.shape[0]-1);k=np.minimum(np.arange(b.shape[1])*c.shape[1]//b.shape[1],c.shape[1]-1)
         c=np.where(b>0,a/np.maximum(b,1e-9),c[i][:,k])
     o=px.copy();h=px[:,:,3]<128;o[h,:3]=np.clip(np.round(c[h]),0,255).astype(np.uint8);return o
-def gltf(parts,out,cut,none,flat=()):
-    """parts: dff.clump(); cut: textures drawn with holes; none: texture for a material without one; flat: textures whose see-through faces are decals (flat.py) -> box (min, max)"""
+def gltf(parts,out,cut,none,flat=(),bones=None,glow={}):
+    """parts: dff.clump(); cut: textures drawn with holes; none: texture for a material without one; flat: textures whose see-through faces are decals (flat.py); bones: {part: number of the bone it hangs on} (signs.py); glow: {texture: strength, or (strength, channel 0..3 of the clip that slides it); strength (V shader, bucket): that material, does not shine} of those that shine by themselves (neons.py) -> box (min, max)"""
     G=dict(asset={'version':'2.0'},scene=0,scenes=[{'nodes':[0]}],nodes=[{'mesh':0}],materials=[],accessors=[],bufferViews=[]);D=bytearray();pr=[];lo,hi=[],[];M={}
     def add(a,kind,ct=5126):
-        a=np.ascontiguousarray(a,np.float32 if ct==5126 else np.uint32);D.extend(bytes(-len(D)%4));o=len(D);D.extend(a.tobytes())
+        a=np.ascontiguousarray(a,{5126:np.float32,5123:np.uint16}.get(ct,np.uint32));D.extend(bytes(-len(D)%4));o=len(D);D.extend(a.tobytes())
         G['bufferViews'].append(dict(buffer=0,byteOffset=o,byteLength=a.nbytes));x=dict(bufferView=len(G['bufferViews'])-1,componentType=ct,count=len(a),type=kind)
         if kind=='VEC3': x.update(min=a.min(0).tolist(),max=a.max(0).tolist())
         G['accessors'].append(x);return len(G['accessors'])-1
@@ -90,8 +90,11 @@ def gltf(parts,out,cut,none,flat=()):
             k=(t,2 if de else 3 if t in cut else 0)
             if k not in M:
                 M[k]=len(M);G['materials'].append(dict(pbrMetallicRoughness=dict(baseColorFactor=[1.,1.,1.,1.],metallicFactor=0.,roughnessFactor=1.),doubleSided=False,name='shader_'+{0:OPAQUE,2:DECAL,3:CUTOUT}[k[1]],extras=dict(rage=dict(shader='shader_'+{0:OPAQUE,2:DECAL,3:CUTOUT}[k[1]],drawBucket=k[1],textures=[dict(parameter='DiffuseTex',texture=t)]))))
+                if t in glow and isinstance(glow[t],tuple) and isinstance(glow[t][0],tuple): x=G['materials'][-1];w_,b_=glow[t][0];x['name']='shader_'+w_;x['extras']['rage'].update(shader='shader_'+w_,drawBucket=b_,parameters={'0x98C98378':[[float(glow[t][1]),0,0,0]]})       # see-through and sliding: falling water
+                elif t in glow: x=G['materials'][-1];x['name']='shader_'+GLOW;x['extras']['rage'].update(shader='shader_'+GLOW,parameters={'0x5EEBED48':[[glow[t],0,0,0]]} if not isinstance(glow[t],tuple) else {'0x5EEBED48':[[glow[t][0],0,0,0]],'0x98C98378':[[float(glow[t][1]),0,0,0]]})
             at=dict(POSITION=add(U[:,:3],'VEC3'),NORMAL=add(U[:,3:6],'VEC3'),TANGENT=add(U[:,6:10],'VEC4'),TEXCOORD_0=add(U[:,10:12],'VEC2'))
             if (U[:,12]<1).any(): at['COLOR_0']=add(np.c_[np.ones((len(U),3)),U[:,12]],'VEC4')
+            if bones is not None: q_=np.zeros((len(U),4));q_[:,0]=bones.get(name,0);w_=np.zeros((len(U),4));w_[:,0]=1;at.update(JOINTS_0=add(q_,'VEC4',5123),WEIGHTS_0=add(w_,'VEC4'))
             pr.append(dict(attributes=at,indices=add(inv.reshape(-1),'SCALAR',5125),material=M[k],mode=4));lo.append(U[:,:3].min(0));hi.append(U[:,:3].max(0))
     if not pr: return None
     G['meshes']=[dict(name='a_lod0',primitives=pr)];G['buffers']=[dict(uri=os.path.basename(out)[:-5]+'.bin',byteLength=len(D))]

@@ -281,3 +281,28 @@ pub unsafe fn tiles() -> bool {
     if layers > 0 { log(&format!("pause map: {found} of {asked} empty cells have a file now")); }
     layers > 0
 }
+
+/// Our words under a key, in every table of map names that is loaded. A key once added stays: the same words are not added twice.
+pub fn say(base: usize, key: u32, words: &str) -> bool {
+    let w = Box::leak(format!("{words}\0").into_bytes().into_boxed_slice()).as_ptr() as usize;
+    let mut n = [Name { style: 0, at: [0.0; 3], key, record: 0, words: w, label: false }];
+    apply_texts(base, &mut n).is_some()
+}
+/// For study: the game's own texts that hold `part`
+pub fn find_words(base: usize, part: &str) {
+    let mut n = 0;
+    for (groups, count) in text_tables(base).unwrap_or_default() {
+        for g in 0..count as usize {
+            let at = groups + g * GROUP;
+            let Some(ctrl) = get::<[u8; 16]>(at) else { break };
+            for i in (0..16).filter(|i| ctrl[*i] < 0x80) {
+                let slot = at + 16 + 16 * i;
+                let Some(w) = ptr(slot + 8).and_then(|r| ptr(r + 8)) else { continue };
+                let t: Vec<u8> = (0..400).map_while(|k| get::<u8>(w + k).filter(|c| *c != 0)).collect();
+                let t = String::from_utf8_lossy(&t);
+                if t.contains(part) { n += 1; if n < 60 { log(&format!("  text {:08x}: {t}", get::<u32>(slot).unwrap_or(0))); } }
+            }
+        }
+    }
+    log(&format!("{n} texts with '{part}'"));
+}

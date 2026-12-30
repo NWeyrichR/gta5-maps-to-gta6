@@ -198,10 +198,12 @@ impl Mesh {
                     let most = if s[0] >= s[1] && s[0] >= s[2] { 0 } else if s[1] >= s[2] { 1 } else { 2 };
                     let q = [0, 1, 2].map(|k| s[0] * p[0][k] + s[1] * p[1][k] + s[2] * p[2][k]);
                     placed.push((to as u16, q));
-                    for st in &self.streams {
+                    for (nth, st) in self.streams.iter().enumerate() {
                         let old = |c: usize| st.at + st.size * v[c] as usize;
                         let mut b = [0u8; 16];
                         match st.kind {
+                            // the same kind stands for the place (the first stream, whole numbers) and for texture coordinates (two f32)
+                            0x42 if nth > 0 => for k in 0..2 { let g = |c: usize| f32_of(&self.data, old(c) + 4 * k); b[4 * k..4 * k + 4].copy_from_slice(&(s[0] * g(0) + s[1] * g(1) + s[2] * g(2)).to_le_bytes()); },
                             0x42 => {
                                 let l = [0, 1, 2].map(|l| (((q[self.axes[l]] - self.origin[l]) as f64 / (self.step[l] as f64).max(1e-30)).round().clamp(0.0, if l == 2 { 65535.0 } else { 16777215.0 })) as u32);
                                 b[..4].copy_from_slice(&(l[0] << 8 | l[1] & 0xFF).to_le_bytes()); b[4..8].copy_from_slice(&(l[1] >> 8 | l[2] << 16).to_le_bytes());
@@ -255,23 +257,36 @@ pub unsafe fn portals(now: u64, eye: [f32; 3], me: [f32; 3]) {
     s.eye = eye;
     let State { rooms, table: list, search, .. } = &mut *s;
     let (mut wrote, mut busy) = (0, false);
+    let mut camera_in = 0usize;
     // two places of one room share its models: the nearer one has them
     let far: Vec<f32> = rooms.iter().map(|r| (r.at[0] - ahead[0]).hypot(r.at[1] - ahead[1])).collect();
     let first: Vec<u64> = rooms.iter().map(|r| r.models.first().map_or(0, |m| m.key)).collect();
     for (n, r) in rooms.iter_mut().enumerate() {
         let second = far[n] < REACH + 60.0 && (0..far.len()).any(|k| k != n && first[k] == first[n] && (far[k], k) < (far[n], n));
-        let space = |p: [f32; 3]| { let (x, y) = (p[0] - r.at[0], p[1] - r.at[1]); [x * r.cos + y * r.sin, y * r.cos - x * r.sin, p[2] - r.at[2]] };
+        let up = if far[n] < REACH + 60.0 { doors::height(r.at) } else { 0.0 }; // the room stands so high above its picture; seen from there and from here it is the same
+        let above = up > 0.0 && ahead[2] - r.at[2] > up / 2.0;
+        let space = |p: [f32; 3]| { let (x, y) = (p[0] - r.at[0], p[1] - r.at[1]); let z = p[2] - r.at[2]; [x * r.cos + y * r.sin, y * r.cos - x * r.sin, if up > 0.0 && z > up / 2.0 { z - up } else { z }] };
         let e = space(ahead);
         if second || far[n] > REACH + 60.0 { if r.shown.is_some() { r.shown = None; for m in &mut r.models { m.object = 0; m.meshes.clear(); } } continue; }
         busy = true;
         let within = |p: [f32; 3]| (0..3).all(|k| p[k] > r.lo[k] - 0.4 && p[k] < r.hi[k] + 0.4);
         let p = space(me);
-        // the camera is in the room when it got there through the doorway: with the player in it, or behind the player who just left
-        r.inside = e[1] <= 0.0 && within(e) && ((p[1] < 0.0 && within(p)) || (r.inside && p[1] < 6.0 && p[0].abs() < 8.0));
+        // the camera is in the room when the player is in it too, or when it looks at the player through the doorway from there; a player beside the house, in the same place as the room, is outside
+        let (item, player_in) = doors::behind(r.at).unwrap_or((0, false));
+        let through = {
+            let f = if (e[1] - p[1]).abs() < 1e-3 { 0.0 } else { p[1] / (p[1] - e[1]) }; // where the line from the player to the camera meets the wall
+            let (x, z) = (p[0] + (e[0] - p[0]) * f, p[2] + 0.5 + (e[2] - p[2] - 0.5) * f);
+            let hole = |x: f32, z: f32, more: f32| x > r.hole[0] - more && x < r.hole[1] + more && z > -0.5 && z < r.hole[2] + more;
+            (p[1] >= 0.0 && hole(x, z, 0.15)) || (p[1].abs() < 0.6 && hole(p[0], p[2], 0.35))
+        };
+        let aside = e[1] > 0.0 && e[0].abs() > 2.6 && r.hi[1] > 0.5; // some rooms reach beyond their doorway's plane to the left and right of it
+        // a room aloft: at the door the camera is only in its picture when it follows someone who has just gone out
+        r.inside = (up == 0.0 || above || (through && p[1] >= 0.0)) && within(e) && if e[1] <= 0.0 || aside { player_in || (through && !aside) } else { false };
+        if r.inside { camera_in = item; }
         let show = if r.inside { Show::All } else if e[1] <= 0.03 { Show::Nothing } else { Show::Through };
         let [x0, x1, top] = [r.hole[0] - 0.08, r.hole[1] + 0.08, r.hole[2] + 0.2]; // a little into the wall, which hides it: no bright line at the edges
         let (q, bottom) = (e[1], -0.03);
-        let planes = if show == Show::All { let f = [0.0, 0.0, 0.0, -1.0]; [f, f, f, f, [0.0, 1.0, 0.0, -0.01]] } else { [ // x at the wall: ex + (px - ex) * ey / (ey - py), and the same for z
+        let planes = if show == Show::All { [[0.0, 0.0, 0.0, -1.0]; 5] } else { [ // x at the wall: ex + (px - ex) * ey / (ey - py), and the same for z
             [q, x1 - e[0], 0.0, -e[0] * q - (x1 - e[0]) * q], [-q, e[0] - x0, 0.0, e[0] * q + (x0 - e[0]) * q],
             [0.0, top - e[2], q, -e[2] * q - (top - e[2]) * q], [0.0, e[2] - bottom, -q, e[2] * q + (bottom - e[2]) * q], [0.0, 1.0, 0.0, -0.01]] };
         let moved = (0..3).any(|k| (e[k] - r.eye[k]).abs() > (0.0004 * far[n]).max(0.0005)); // far away the same step changes less
@@ -307,6 +322,7 @@ pub unsafe fn portals(now: u64, eye: [f32; 3], me: [f32; 3]) {
         if r.shown != Some(show) { log(&format!("portal: room {n} {}", match show { Show::All => "inside", Show::Nothing => "from behind", _ => "through its door" })); }
         r.shown = if done { Some(show) } else { None };
     }
+    if busy { doors::camera(camera_in); }
     if busy {
         let t = began.elapsed().as_micros() as u64;
         s.spent = (s.spent.0 + t, s.spent.1 + 1, s.spent.2.max(t));

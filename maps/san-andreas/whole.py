@@ -8,7 +8,9 @@ from kit import *
 from sa import *
 from dff import *
 import mesh,numpy as np
-import doors,wires
+import doors,wires,breaks,signs,neons
+def moving(): return {**{m:(l,signs.FLAGS) for m,l in signs.built().items()},**{m:(l,neons.FLAGS) for m,l in neons.built().items()}}      # {model: (clip dictionary, flags of the type)}
+INSTEAD={'bonyrd_windsock'}                                # windsocks.py: VI's own, with cloth, stands there
 from v2vi import models,maps,pack,vi_body,collision,chain,dictionary_file,lights,metafile
 from v2vi.names import key64,joaat
 NAME='sa_map';OFF=np.array([1800.,5600.,.3]);B=W+'whole/';OUT=B+'out/';NEUTRAL='sa_neutral';ND=W+'neutral/'
@@ -16,6 +18,7 @@ TILE,CTILE=256,256;SCALE,LEAST,FAR=2.5,120.,6000.
 TWO_SIDED=0x200000                                     # SA's object flag "no backface culling"; VI's model type has 0x10000 for it
 t0=time.time();say=lambda *a: print('%5.0f s'%(time.time()-t0),*a,flush=True)
 dic=lambda x: 'sa_t_'+x
+WATER=dict(sfw_waterfall='waterfall_sfw',vegaswaterfall02='vegaswaterfall')
 clean=lambda t: 'sa_'+re.sub(r'[^a-z0-9_]','_',t)
 def data():
     """what is placed, and which model and texture file it needs; kept in a file"""
@@ -148,23 +151,44 @@ def turn(q):
     x,y,z,w=-q[0],-q[1],-q[2],q[3];n=math.sqrt(x*x+y*y+z*z+w*w) or 1;x,y,z,w=x/n,y/n,z/n,w/n
     return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
 CUBE=np.array([[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]])
+SEE=1<<26                                              # the material's mark "one sees through": GTA VI takes still collision for what hides the things behind it, and does not draw them (docs/INTERIORS.md)
+def seen_through():
+    """SA's surfaces that do not hide what is behind them: the ones surfinfo.dat says so of, and all fences and glass"""
+    L=[l.split() for l in open(G+'data/surfinfo.dat',encoding='latin1') if l.strip() and l[0] not in '#;'];return {i for i,w in enumerate(L) if len(w)>8 and(w[7]=='1' or 'FENCE' in w[0] or 'GLASS' in w[0])}
+def by_sight(c,T):
+    """a collision -> the part that hides what is behind it and the one that does not, whose third word is SEE"""
+    c=list(c);n=len(np.asarray(c[6]).reshape(-1,3));k=np.isin(np.asarray(c[7]).reshape(-1)[:n],list(T)) if n else np.zeros(0,bool);o=[]
+    for w in(0,1):
+        q=c[:];q[2]='SEE' if w else c[2];q[3]=[x for x in c[3] if(x[2] in T)==bool(w)];q[4]=[x for x in c[4] if(x[2] in T)==bool(w)];q[6]=np.asarray(c[6]).reshape(-1,3)[k==bool(w)];q[7]=np.asarray(c[7]).reshape(-1)[:n][k==bool(w)]
+        if len(q[6]) or q[3] or q[4]: o.append(q)
+    return o
+def for_whom(path,word):
+    """0x02 bullets and camera, 0x04 people, 0x20 vehicles, 0x3E all"""
+    bl=vi_body.unstored(open(path,'rb').read());d=bytearray(bl[0]);n,=struct.unpack_from('<H',d,0x98);at=struct.unpack_from('<Q',d,0x88)[0]&0xFFFFFFF
+    for k in range(n): assert struct.unpack_from('<Q',d,at+16*k)[0]==0x3E;struct.pack_into('<Q',d,at+16*k,word)
+    bl[0]=bytes(d);open(path,'wb').write(vi_body.stored(bl))      # block by block, as it was: a large file has more than one
+MARK={'SEE':1,'WALL':2}      # WALL: seen through, and the camera goes through as well
 def cell(a,room=0):
     """one square of collision in world coordinates"""
-    name,items=a;V=[];F=[];PR=[];nv=0
+    name,items=a;V=[];F=[];PR=[];nv=0;FM=[]
     for c,q,at0 in items:
         M=turn(q);at=lambda v: np.asarray(v,float).reshape(-1,3)@M.T+at0
-        if len(c[6]): V.append(at(c[5]));F.append(np.asarray(c[6]).reshape(-1,3)[:,::-1]+nv);nv+=len(c[5])   # SA's faces run clockwise, VI's (as V's) the other way
-        for lo,hi,_ in c[4]: V.append(at([[(lo,hi)[b>>k&1][k] for k in range(3)] for b in range(8)]));F.append(CUBE+nv);nv+=8
-        for ce,r,_ in c[3]: V.append(at([ce]));PR.append(dict(kind='sphere',vertices=[nv],radius=float(r),material=0));nv+=1
+        if len(c[6]): V.append(at(c[5]));F.append(np.asarray(c[6]).reshape(-1,3)[:,::-1]+nv);nv+=len(c[5]);FM.append(np.full(len(F[-1]),MARK.get(c[2],0)))   # SA's faces run clockwise, VI's (as V's) the other way
+        for lo,hi,_ in c[4]: V.append(at([[(lo,hi)[b>>k&1][k] for k in range(3)] for b in range(8)]));F.append(CUBE+nv);nv+=8;FM.append(np.full(12,MARK.get(c[2],0)))
+        for ce,r,_ in c[3]: V.append(at([ce]));PR.append(dict(kind='sphere',vertices=[nv],radius=float(r),material=MARK.get(c[2],0)));nv+=1
     if not V: return name,0,0,'empty'
-    V=np.concatenate(V);F=np.concatenate(F) if F else np.zeros((0,3),int)
-    if len(F): F=F[np.linalg.norm(np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]]),axis=1)>1e-6]
+    V=np.concatenate(V);F=np.concatenate(F) if F else np.zeros((0,3),int);FM=np.concatenate(FM) if FM else np.zeros(0,int)
+    if len(F): ok=np.linalg.norm(np.cross(V[F[:,1]]-V[F[:,0]],V[F[:,2]]-V[F[:,0]]),axis=1)>1e-6;F,FM=F[ok],FM[ok]
+    used=sorted({*FM.tolist(),*(x['material'] for x in PR)});FM=[used.index(x) for x in FM.tolist()]
+    for x in PR: x['material']=used.index(x['material'])
     try:
         j=Kit('c_'+name,{'template':W+'vi/bound-template.bin'});s=collision.store(j,'start',collision.template(vi_body.read(W+'vi/bound-template.bin')))
-        p=j.tmp('col.json');json.dump(dict(vertices=V.tolist(),triangles=F.tolist(),materials=['v:0'],triangle_materials=[0]*len(F),primitives=PR),open(p,'w'))
-        m=j.tmp('mat.tsv');open(m,'w',newline='\n').write('v:0\t0x%X\n'%(collision.SURFACE|room<<16))
+        p=j.tmp('col.json');json.dump(dict(vertices=V.tolist(),triangles=F.tolist(),materials=['v:%d'%x for x in used],triangle_materials=FM,primitives=PR),open(p,'w'))
+        m=j.tmp('mat.tsv');open(m,'w',newline='\n').writelines('v:%d\t0x%X\n'%(x,collision.SURFACE|room<<16|(SEE if x or room else 0)|(1<<30 if x==2 else 0)) for x in used)      # a room lies in the street beside its doorway, where it must hide nothing
         j.tool('openrage',['rpf','scan-bound-mesh',s,'0','--mesh',p,'--out',OUT+name+'.stored.rsc','--materials',m,'--primitive-extent','128'])
         shutil.rmtree(j.folder,ignore_errors=True)
+        if room: for_whom(OUT+name+'.stored.rsc',0x1E)      # the cars in the street do not hit the furniture
+        elif name[:5]=='sa_d_': shutil.copyfile(OUT+name+'.stored.rsc',OUT+'sa_v_'+name[5:]+'.stored.rsc');for_whom(OUT+name+'.stored.rsc',0x1E);for_whom(OUT+'sa_v_'+name[5:]+'.stored.rsc',0x20)      # the street's part where a room is: it goes for people, never for vehicles
     except Exception as e: return name,len(F),len(PR),str(e)[-300:]
     return name,len(F),len(PR),None
 HOURS=0x76B0C56C;PLAIN=0x82D6FC83
@@ -216,23 +240,24 @@ def lamps(g,ms):
     return o
 def step_world(n=5):
     from multiprocessing import Pool
-    d=data();D,P=d['D'],d['P'];box,dicts=made();g=Img(G+'models/gta3.img');C={}
+    d=data();D,P=d['D'],d['P'];box,dicts=made();g=Img(G+'models/gta3.img');C={};BR=set(json.load(open(B+'breaks.json'))) if os.path.exists(B+'breaks.json') else set()      # breaks.py: things that can be knocked down carry their own collision
     for f in g.d:
         if f.endswith('.col'):
             for c in cols(g.get(f)): C[c[0]]=c
-    use=lambda k: D[P[k][0]][0] in box and not doors.closed(D[P[k][0]][0],P[k])      # doors.py: open doorways
+    use=lambda k: D[P[k][0]][0] in box and D[P[k][0]][0] not in INSTEAD and not doors.closed(D[P[k][0]][0],P[k])      # doors.py: open doorways
     near,far=[k for k in d['near'] if use(k)],[k for k in d['far'] if use(k)];say('near',len(near),'far',len(far),'left out',len(d['near'])+len(d['far'])-len(near)-len(far))
-    cells=collections.defaultdict(list)
+    cells=collections.defaultdict(list);ST=seen_through()
     for k in near+far:                                  # a few far copies are the only ones there and have collision too
         p=P[k];c=C.get(D[p[0]][0])
-        if c is None: continue
-        for patch,c_,q_,at in doors.parted(c,p,turn): cells[doors.key(patch) if patch is not None else 'sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c_,q_,at+OFF))      # doors.py: what lies where a room is
+        if c is None or D[p[0]][0] in BR: continue
+        for patch,c_,q_,at in(x for w in by_sight(c,ST) for x in doors.parted(w,p,turn)): cells[doors.key(patch) if patch is not None else 'sa_c_%d_%d'%((p[2]+3200)//CTILE,(p[3]+3200)//CTILE)].append((c_,q_,at+OFF))      # doors.py: what lies where a room is
+    for c_,q_,at in doors.sills(): cells['sa_c_%d_%d'%((at[0]+3200)//CTILE,(at[1]+3200)//CTILE)].append((c_,q_,at+OFF))
     good=[];tr=0
     with Pool(int(n)) as pool:
         for m,a,b,e in pool.imap_unordered(cell,sorted(cells.items(),key=lambda x:-len(x[1]))):
             tr+=a
             if e: print('  ',m,a,b,e,flush=True)
-            else: good.append(m)
+            else: good+=[m,'sa_v_'+m[5:]] if m[:5]=='sa_d_' else [m]
     say(len(good),'collision files,',tr,'triangles')
     doors.write('D:/VDLC/run/doors.life',key64,set(good));say(sum(m.startswith('sa_d_') for m in good),'patches for',len(doors.D),'doorways')
     # model types
@@ -240,17 +265,18 @@ def step_world(n=5):
     ty={};far_models={D[P[k][0]][0] for k in far}
     for k in near+far: ty.setdefault(D[P[k][0]][0],P[k][0])
     ms=sorted(ty);I={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};TY=[];LT='types-am_beach.bin';I[LT]=W+'vi/'+LT
-    L=lamps(g,{D[P[k][0]][0] for k in near});classes=lights.classes_of(Kit('lt',I),[LT]);timed=[m for m in ms if D[ty[m]][4]];rest=[m for m in ms if not D[ty[m]][4]]
-    for a,(nm,part) in enumerate([('sa_types_%d.ityp'%(a//2500),rest[a:a+2500]) for a in range(0,len(rest),2500)]+[('sa_types_hours.ityp',timed)]):
+    L=lamps(g,{D[P[k][0]][0] for k in near});classes=lights.classes_of(Kit('lt',I),[LT]);timed=[m for m in ms if D[ty[m]][4]];brk=[m for m in ms if m in BR];rest=[m for m in ms if not D[ty[m]][4] and m not in BR]
+    for a,(nm,part) in enumerate([('sa_types_%d.ityp'%(a//2500),rest[a:a+2500]) for a in range(0,len(rest),2500)]+[('sa_types_hours.ityp',timed)]+([(breaks.TYPES,brk)] if brk else [])):
         j=Kit('types_%d'%a,I);df=[]
         for m in part:
             i=ty[m];lo,hi=box[m];n_='sa_'+m;x=D[i][1]
             while x not in dicts and x in d['par']: x=d['par'][x]
-            df.append(dict(name=n_,texture_dictionary='0x%016X'%key64(dic(x) if x in dicts else NEUTRAL),lodDist=FAR if m in far_models else draw(i),hdTextureDist=60.,flags=maps.TYPE_FLAGS|(0x10000 if D[i][3]&TWO_SIDED else 0),specialAttribute=0,
+            df.append(dict(name=n_,texture_dictionary='0x%016X'%(key64(dic(x) if x in dicts else NEUTRAL)),lodDist=FAR if m in far_models else draw(i),hdTextureDist=60.,flags=maps.TYPE_FLAGS|(0x10000 if D[i][3]&TWO_SIDED else 0),specialAttribute=0,
                 bbMin=lo,bbMax=hi,bsCentre=[(u+v)/2 for u,v in zip(lo,hi)],bsRadius=math.dist(lo,hi)/2,physicsDictionary='0x%08X'%joaat(n_),assetType=maps.DRAWABLE))
         b=open(maps._types(j,nm,df),'rb').read()
         if part is timed: b=with_hours(b,{joaat('sa_'+m):hours(D[ty[m]][4]) for m in part})
-        b,have=lights.carriers(b,{joaat('sa_'+m) for m in part if m in L},classes);open(OUT+nm+'.stored.rsc','wb').write(b);TY.append(nm)
+        if part is brk: b=breaks.types(b,len(brk))
+        b,have=lights.carriers(b,{joaat('sa_'+m) for m in part if m in L},classes);b,_=signs.types(b,moving());open(OUT+nm+'.stored.rsc','wb').write(b);TY.append(nm)
     say('types',len(ms),TY,'with hours',len(timed),'with lights',len(L))
     # maps: one for all far copies, near ones by square
     row={k:r for r,k in enumerate(far)};kids=collections.Counter(P[k][9] for k in near if P[k][9] in row);reach=collections.defaultdict(float)
@@ -258,9 +284,9 @@ def step_world(n=5):
         if P[k][9] in row: reach[P[k][9]]=max(reach[P[k][9]],draw(P[k][0]))
     def ent(k,dist,level,**more):
         p=P[k];m=D[p[0]][0];lo,hi=box[m];n_='sa_'+m
-        return dict(sa=m,archetype_word='0x%016X'%key64(n_),archetype_name32='0x%08X'%joaat(n_),position=(np.array(p[2:5])+OFF).tolist(),rotation=list(p[5:9]),scaleXY=1.,scaleZ=1.,lodDist=dist,lodLevel=level,flags=0,tintValue=0,
+        return dict(sa=m,archetype_word='0x%016X'%key64(n_),archetype_name32='0x%08X'%joaat(n_),position=(np.array(p[2:5])+OFF).tolist(),rotation=list(p[5:9]),scaleXY=1.,scaleZ=1.,lodDist=dist,lodLevel=level,flags=breaks.PLACE if m in BR or m in MV else 0,tintValue=0,
                     archetype_lodDist=FAR if m in far_models else draw(ty[m]),bbMin=lo,bbMax=hi,**more)
-    MP={}
+    MP={};MV=moving()                  # things that move stand as VI's do, else they are drawn still
     NL=[]
     def one(name,e0,flags,parent):
         e=[{k:v for k,v in x.items() if k!='sa'} for x in e0]
@@ -279,24 +305,29 @@ def step_world(n=5):
         n_,ks=a;one(n_,[ent(k,reach[P[k][9]],'HD',parentMap=0,parentIndex=row[P[k][9]]) if P[k][9] in row else ent(k,draw(P[k][0]),'ORPHANHD') for k in ks],maps.NEAR_MAP,'sa_far')
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(int(n)) as ex: list(ex.map(tile,sorted(T.items())))
-    json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()),'lights',sum(a for a,_ in NL),'most in one map',max(NL))
+    json.dump(dict(cols=sorted(good),types=TY,maps=MP,models=ms,dicts=sorted(dicts),breaks=sorted(BR&set(ms)),par={x:d['par'].get(x) for x in dicts}),open(B+'world.json','w'));say(len(MP),'maps, the largest',max(MP.values()),'lights',sum(a for a,_ in NL),'most in one map',max(NL))
 def step_pack():
     w=json.load(open(B+'world.json'))
     if os.path.exists(B+'airport.json'):                # airport.py: an interior alone in the sea
         q=json.load(open(B+'airport.json'));w['maps'].update(q['maps'])
         for k in('models','types','dicts'): w[k]=w[k]+[x for x in q[k] if x not in w[k]]
+    if os.path.exists(B+'windsocks.json'):              # windsocks.py
+        q=json.load(open(B+'windsocks.json'));w['maps'].update(q['maps']);w['types']=w['types']+[x for x in q['types'] if x not in w['types']]
+    if os.path.exists(B+'fountains.json'): w['maps'].update(json.load(open(B+'fountains.json'))['maps'])      # fountains.py
     if os.path.exists(B+'wires.json'):                  # wires.py
         q=json.load(open(B+'wires.json'));w['maps'].update(q['maps'])
         for k in('models','types'): w[k]=w[k]+[x for x in q[k] if x not in w[k]]
     tys=','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['types']))
     assert 'needs' in w or len(w['types'])<=32      # the game takes about 32 types files for a map and leaves out the rest
-    rows=[('sa_'+m,pack.MODEL) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]
+    BR=set(w.get('breaks',()))
+    rows=[('sa_'+m,pack.MODEL if m not in BR else breaks.FRAGMENT) for m in w['models']]+[(dic(x),pack.TEXTURES) for x in w['dicts']]+[(NEUTRAL,pack.TEXTURES)]+[(c,pack.COLLISION) for c in w['cols']]+[(m,pack.MAP) for m in w['maps']]+[(t,pack.TYPES) for t in w['types']]
     if os.path.exists(B+'roads.json'): rows+=[(n,0x0B) for n in json.load(open(B+'roads.json'))]
+    rows+=[(l,signs.CLIPS) for l,_ in moving().values()]
     if os.path.exists(B+'pausemap.json'): rows+=[(n,pack.DICTIONARY) for n in json.load(open(B+'pausemap.json'))]      # pausemap.py
     shutil.copyfile(ND+NEUTRAL+'.stored.rsc',OUT+NEUTRAL+'.stored.rsc')
     assert len({key64(n) for n,_ in rows})==len(rows)==len({joaat(n) for n,_ in rows}),'two names with one key'
     rows=[dict(key='0x%016x'%key64(n),name=n,type='0x%02X'%k,types=(','.join('0x%08X'%h for h in sorted(joaat(t) for t in w['needs'][n])) if 'needs' in w else tys) if k==pack.MAP else '',body=n) for n,k in rows];rows.sort(key=lambda r:r['key'])
-    j=Kit('pack',{'seed':W+'vi/record-schema.bin',**{r['name']:OUT+r['name']+'.stored.rsc' for r in rows}});x=pack.Archive(j,j.input('seed'));near=[r for r in rows if r['type']=='0x49'];x.add(near)
+    j=Kit('pack',{'seed':W+'vi/record-schema.bin',**{r['name']:OUT+r['name']+('.frag.rsc' if r['type']=='0x03' else '.stored.rsc') for r in rows}});x=pack.Archive(j,j.input('seed'));near=[r for r in rows if r['type']=='0x49'];x.add(near)
     for k in pack.SEED_FIRST: x.do('remove','--entry',k)
     x.do('drop-column','--entry',pack.SEED_COLUMN[0],'--column',pack.SEED_COLUMN[1])
     for k in pack.SEED_LAST: x.do('remove','--entry',k)

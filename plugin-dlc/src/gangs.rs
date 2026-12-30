@@ -36,7 +36,7 @@ static STATE: Mutex<State> = Mutex::new(State { next: 0, ready: false, mates: Ve
 struct Rival { e: [u64; 2], g: usize, until: u64, again: u64, on: bool, side: usize }
 #[link(name = "user32")]
 extern "system" { fn GetAsyncKeyState(key: i32) -> i16; fn GetForegroundWindow() -> usize; fn GetWindowThreadProcessId(w: usize, p: *mut u32) -> u32; }
-fn key(k: i32) -> bool { unsafe { let mut p = 0; GetWindowThreadProcessId(GetForegroundWindow(), &mut p); p == std::process::id() && (GetAsyncKeyState(k) as u16) & 0x8000 != 0 } }
+pub fn key(k: i32) -> bool { unsafe { let mut p = 0; GetWindowThreadProcessId(GetForegroundWindow(), &mut p); p == std::process::id() && (GetAsyncKeyState(k) as u16) & 0x8000 != 0 } }
 unsafe fn yes(f: usize, a: &[u64]) -> bool { timed(f, a)[0] as u8 & 1 == 1 }
 unsafe fn place(e: [u64; 2]) -> [f32; 3] { let p = timed(GET_ENTITY_COORDS, &[e[0], e[1], 1]); [f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)] }
 
@@ -61,6 +61,8 @@ pub unsafe fn join(me: [u64; 16], e: [u64; 2]) {
     timed(0x3CD_79C0, &[e[0], e[1], 1]); // SET_PED_COMBAT_ABILITY
     log(&format!("one of the Families joins: member {}", yes(0x4BD_0840, &[e[0], e[1], g[0], g[1], 0]))); // IS_PED_GROUP_MEMBER
 }
+/// somebody recruited by a code: one of the player's men like the others, H lets them go
+pub unsafe fn adopt(me: [u64; 16], e: [u64; 2]) { if handler() { join(me, e); if let Ok(mut s) = STATE.try_lock() { s.mates.push(e); } } }
 unsafe fn leave(e: [u64; 2]) {
     timed(0x4BD_43F0, &[e[0], e[1]]); // REMOVE_PED_FROM_GROUP
     let mut c = Cells([0; 16]);
@@ -110,7 +112,7 @@ unsafe fn rival(s: &mut State, now: u64, me: [u64; 16], mine: u32, e: [u64; 2], 
         if r.on && (now > r.until || far > 35.0) { r.on = false; r.again = now + 45_000; timed(CALM_DOWN, &[e[0], e[1], 1, 0]); log(&format!("gang {g}: one lets the player be")); }
         if r.on || now < r.again { return; }
     }
-    if far > 18.0 || up.abs() > 3.0 || s.near.iter().filter(|r| r.on).count() >= AROUND { return; }
+    if mayhem::RESPECT.load(Relaxed) || far > 18.0 || up.abs() > 3.0 || s.near.iter().filter(|r| r.on).count() >= AROUND { return; }
     if yes(0x4BF_5E90, &[e[0], e[1], 0, 0, 0]) || yes(0x4BF_5E90, &[me[0], me[1], 0, 0, 0]) { return; } // IS_PED_IN_ANY_VEHICLE
     s.near.retain(|r| r.e != e);
     let side = (0..AROUND).find(|k| !s.near.iter().any(|r| r.on && r.side == *k)).unwrap_or(0);
@@ -120,7 +122,48 @@ unsafe fn rival(s: &mut State, now: u64, me: [u64; 16], mine: u32, e: [u64; 2], 
     s.near.push(r);
 }
 
+const AIMS: usize = 0x4BC_FC60; // _IS_PED_AIMING
+const RELOADS: usize = 0x4BD_1550; // IS_PED_RELOADING
+const UNARMED: u64 = 0x5595_784F;
+const TWO_HANDED: usize = 0x4A8_BA30; // _IS_WEAPON_TWO_HANDED (weapon)
+const IN_HAND: usize = 0x4A8_2950; // GET_CURRENT_PED_WEAPON (person, out, place, dead as well)
+const POSE: u64 = 0x8CFA_884C; // the value on a person that chooses the hands on a gun (2DC6450 reads it): 621CB850 one, FE490B92 two
+const ONE: u32 = 0x621C_B850;
+/// Street people hold a pistol or a small submachine gun in one hand, not in two as a soldier does; long guns stay in both (docs/AIM.md).
+/// The game reads the value from the part of a person's notes that belongs to animation (1 in the upper half of the key); the native _SET_PED_BLACKBOARD_HASH only writes the scripts' part (2), so its own inner function is called with the other part.
+unsafe fn pose(e: [u64; 2]) {
+    let base = BASE.load(Relaxed);
+    let mut w = Cells([0; 16]);
+    timed(IN_HAND, &[e[0], e[1], w.0.as_mut_ptr() as u64, 0, 0]);
+    let w = w.0[0] as u32 as u64;
+    let want = if w != 0 && yes(TWO_HANDED, &[w]) { 0 } else { ONE }; // while a gun is raised the game says for a moment that there is none: the value stays
+    let ped: extern "system" fn(*const [u64; 2]) -> usize = std::mem::transmute(base + 0x526_E340);
+    let notes: extern "system" fn(u32) -> usize = std::mem::transmute(base + 0x4E6_EA40);
+    let inner: extern "system" fn(usize) -> usize = std::mem::transmute(base + 0x4E6_E9F0);
+    let read: extern "system" fn(usize, *mut u32, u64) = std::mem::transmute(base + 0x13_FB30);
+    let write: extern "system" fn(usize, u64, *const u32, i32) = std::mem::transmute(base + 0x4B_8950);
+    let p = ped(&e);
+    if p == 0 { return; }
+    // the player's own way of choosing (F40380) does not look at that value for the support of the other hand, only whether the hand is in use: so while a gun is aimed the hand counts as carrying something,
+    // by the game's own function: hand 0 or 1 (the one without the gun), for so many seconds, reason 1 of its list (CarryingItem). For a reload it is free again.
+    if want == ONE && w != UNARMED && yes(AIMS, &[e[0], e[1]]) && !yes(RELOADS, &[e[0], e[1]]) {
+        let id = get::<u32>(p + 0x9C).unwrap_or(0);
+        let hands: extern "system" fn(u32) -> usize = std::mem::transmute(base + 0x4F3_A1D0);
+        let other: extern "system" fn(u32, u32) -> u32 = std::mem::transmute(base + 0xBC_F0C0);
+        let keep: extern "system" fn(usize, i32, f32, u32) = std::mem::transmute(base + 0x11B_35B0);
+        let h = hands(id);
+        if h != 0 { keep(h, (other(id, 0xC9B4_499C) != 0xB8CC_C339) as i32, 0.1, 1); }
+    }
+    let n = notes(get::<u32>(p + 0x9C).unwrap_or(0));
+    if n == 0 { return; }
+    let n = inner(n);
+    if n == 0 { return; }
+    let mut is = 0u32;
+    read(n, &mut is, POSE | 1 << 32);
+    if is != want { static N: AtomicU64 = AtomicU64::new(0); if N.fetch_add(1, Relaxed) < 40 { log(&format!("hands of {:x}: weapon {w:x}, was {is:x}, now {want:x}", e[0])); } write(n, POSE | 1 << 32, &want, -1); }
+}
 pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
+    pose([me[0], me[1]]);
     let Ok(mut s) = STATE.try_lock() else { return };
     let k = [key(0x47), key(0x48)];
     for i in 0..2 { if k[i] && !s.keys[i] { s.want[i] = now + 1500; } }
@@ -147,7 +190,7 @@ pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
     std::ptr::write_bytes(list as *mut u8, 0, 0x800);
     timed(PEOPLE, &[me[0], me[1], list as u64, u64::MAX]);
     let l = get::<usize>(list).unwrap_or(0);
-    let faces = f32::from_bits(timed(0x3C0_9ED0, &[me[0], me[1]])[0] as u32); // GET_ENTITY_HEADING
+    let faces = f32::from_bits(timed(0x3C0_9ED0, &[me[0], me[1]])[0] as u32).to_degrees(); // GET_ENTITY_HEADING answers in radians
     for g in RIVALS { if s.angry[g] != 0 && (now > s.angry[g] || yes(DEAD_, &[me[0], me[1], 1])) { s.angry[g] = 0; relation(3, g, mine); log(&format!("gang {g} has calmed down")); } }
     s.near.retain(|r| yes(0x3C0_7510, &[r.e[0], r.e[1]])); // DOES_ENTITY_EXIST
     let shoots = yes(0x4BD_1930, &[me[0], me[1]]); // IS_PED_SHOOTING
@@ -157,6 +200,7 @@ pub unsafe fn gangs(now: u64, me: [u64; 16], at: [f32; 3]) {
         let model = timed(0x3C0_A460, &[e[0], e[1]])[0];
         let Some(g) = GANGS.iter().position(|m| m.contains(&model)) else { continue };
         if timed(GROUP_OF, &[e[0], e[1]])[0] as u32 != name(g) { timed(PUT_IN, &[e[0], e[1], name(g) as u64]); }
+        pose(e);
         if RIVALS.contains(&g) { let p = place(e); rival(&mut s, now, me, mine, e, g, (p[0] - at[0]).hypot(p[1] - at[1]), p[2] - at[2], shoots); continue; }
         if !hit[0] || g != FAMILIES || s.mates.contains(&e) || yes(DEAD_, &[e[0], e[1], 1]) { continue; }
         let p = place(e);

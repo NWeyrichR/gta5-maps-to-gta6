@@ -16,10 +16,16 @@ TYPES='BUSINESS DESERT ENTERTAINMENT COUNTRYSIDE RESIDENTIAL_RICH RESIDENTIAL_AV
 ARMY=20                                                                                       # a kind of our own beside San Andreas' 20
 GROUPS='WORKERS BUSINESS CLUBBERS FARMERS BEACHFOLK PARKFOLK CASUAL_RICH CASUAL_AVERAGE CASUAL_POOR PROSTITUTES CRIMINALS GOLFERS SERVANTS AIRCREW ENTERTAINERS OUT_OF_TOWN_FACTORY_WORKERS DESERT_FOLK AIRCREW_RUNWAY'.split()
 GANGS='BALLAS1 BALLAS2 BALLAS3|FAM1 FAM2 FAM3|LSV1 LSV2 LSV3|SFR1 SFR2 SFR3|DNB1 DNB2 DNB3|VMAFF1 VMAFF2 VMAFF3 VMAFF4|TRIADA TRIADB|VLA1 VLA2 VLA3'.lower().split('|')
+GANGSTERS={m for q in GANGS for m in q.split()}
 # weapons of the gangs as near to San Andreas' as VI has them: 9 mm pistol, Micro Uzi, AK-47 (study: run/kits.py reads all 569 kits out of the running game)
 KITS=dict(pistol='84A7A19D',uzi='2B94F5A2',ak='4C1E1D84',mixed='037DF2F4');STREET='pistol uzi mixed'.split();HARD='ak pistol uzi'.split()
 CITIES='la','sf','lv'
+import loadouts
 NOT=set('wfysex wfycrk vwfyst1 vhfyst3 swfopro vbfyst2 vbfypro vhfypro vwfypro sbfypro shfypro bfypro hfypro wfypro sfypro bfybe hfybe wfybe wbdyg1 wbdyg2 vhmyelv vbmyelv vimyelv'.split())   # hardly dressed ones, and guards that stand
+# San Andreas' own street lists leave these out though they are plain people of the street: they make the people more varied. Nobody who belongs to a shop, a mission or a stage: barbers, Cluckin' Bell staff,
+# scientists, agents, guards, waitresses, dealers of casinos, dancers and the like stay off the street (the user's order). {(group, cities or all): names}
+MORE={('CLUBBERS','012'):'bmyboun bmypimp bmocd',('CASUAL_POOR','012'):'bmydrug hmydrug hmycm wmybmx bmycg',('CASUAL_POOR','1'):'bikera bikerb bikdrug',('CASUAL_AVERAGE','012'):'male01 wmybmx bmocd hmycm',
+ ('CASUAL_AVERAGE','1'):'sbmocd',('WORKERS','012'):'bmycon',('PARKFOLK','012'):'wmybmx',('CRIMINALS','012'):'bmydrug hmydrug bikdrug',('DESERT_FOLK','012'):'bikera bikerb',('FARMERS','012'):'bikera'}
 read=lambda f: open(G+'data/'+f,encoding='latin1').read().replace('\r','')
 def have():
     return {q[0] for q in json.load(open(W+'ped/all.json')) if os.path.exists(W+'ped/%s_0.rsc'%q[0])}
@@ -36,7 +42,10 @@ def groups():
         if m and l.split('#')[0].strip():
             k=seen[m[1]];seen[m[1]]+=1
             if k: o[m[1],k]=sorted({x.strip().lower() for x in l.split('#')[0].split(',')}&H-NOT)
-    return {(g,c):o.get((g,c)) or o.get((g,0)) or [] for g in GROUPS for c in range(3)}
+    o={(g,c):list(o.get((g,c)) or o.get((g,0)) or []) for g in GROUPS for c in range(3)}
+    for (g,c),l in MORE.items():
+        for k in map(int,c): o[g,k]=sorted({*o[g,k],*(m for m in l.split() if m in H)})
+    return o
 def cycle():
     """[type][hour/2] -> dict(peds, cars, gang, cops, other, shares) of a weekday"""
     rows=[[int(float(v)) for v in l.split('//')[0].split()] for l in read('popcycle.dat').split('\n') if re.match(r'\s*\d',l)];assert len(rows)==24*20,len(rows)
@@ -92,6 +101,10 @@ def sets():
     for i,x in enumerate(GANGS): o['sa_gang%d'%i]=[m for m in x.split() if m in H]
     o['sa_anybody']=sorted({m for k,v in o.items() if 'casual' in k and '_r' not in k.replace('_rich','') for m in v})
     o.update(sa_cop_la=['lapd1'],sa_cop_sf=['sfpd1'],sa_cop_lv=['lvpd1'],sa_sheriff=['csher','dsher'],sa_bikecop=['lapdm1'],sa_swat=['swat'],sa_fbi=['fbi'],sa_army=['army'],sa_medic=['laemt1','sfemt1','lvemt1'],sa_fire=['lafd1','sffd1','lvfd1'])
+    # people who talk together must not be the same person twice: each set is also dealt out into up to five parts without a model in common, and each member of a group is drawn from another part
+    for k,v in list(o.items()):
+        v=sorted(set(v));n=min(5,len(v))
+        if n>1 and k[:7] not in('sa_cop_','sa_shei'): o.update({'%s_part%d'%(k,i):v[i::n] for i in range(n)})
     for k,v in o.items(): assert v and set(v)<=H,(k,set(v)-H)
     return o
 # places of VI's own that get our people: dispatch.py's map, by the 32-bit name
@@ -102,12 +115,24 @@ def write_sets(S):
     one=re.search(r'        <Item>\n          <Name value="0"/>.*?\n        </Item>\n',blocks[-1],re.S) or re.search(r'        <Item>\n          <Name value="0"/>.*?\n        </Item>\n',x,re.S);one=one[0]
     one=re.sub(r'<Balances>.*?</Balances>','<Balances/>',one,flags=re.S);tail=re.search(r'      <hash_5611F065.*(?=    </Item>\n$)',blocks[0],re.S)[0]
     body=lambda m: re.sub(r'<ProfileId>.*?</ProfileId>','<ProfileId>%s</ProfileId>'%h('sa_p_'+m),one)
-    make=lambda n,v: SET%(n,''.join(body(m) for m in v),tail);new=''.join(make(h(n),v) for n,v in S.items())
+    make=lambda n,v: SET%(n,''.join((body(m) if m not in PUMP or 'pumptest' not in sys.argv else '')+(body(m+'_pump') if m in PUMP else body(m)+body(m+'_bare') if m in GANGSTERS else '') for m in v),tail);new=''.join(make(h(n),v) for n,v in S.items())
     for n,l in POLICE.items():
         for k in l.split():
             k='hash_'+k;m=re.search(r'    <Item type="hash_84BD36A0">\n      <Name>%s</Name>\n.*?\n    </Item>\n'%k,x,re.S);assert m,k;x=x[:m.start()]+make(k,S[n])+x[m.end():]
     x=x.replace('  </hash_07A0526C>',new+'  </hash_07A0526C>');open(N+'sets.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'sets.xml',N+'sa_pedsets','--like',L+'pop/hash_0fe1031a00a066f3')
 SERVICE={'lapd1':'0E02C10F','sfpd1':'0E02C10F','lvpd1':'0E02C10F','lapdm1':'0E02C10F','csher':'C056579F','dsher':'C056579F','army':'B8B6EA1A','swat':'6FDFECE9','fbi':'8B605D18','lafd1':'568CD50B','sffd1':'568CD50B','lvfd1':'568CD50B','laemt1':'BBDFB2B6','sfemt1':'BBDFB2B6','lvemt1':'BBDFB2B6'}
+PISTOL,MP5='37AE0E4A','4D969388'                                  # Klose K17; Vom Feuer VF5
+PUMP=dict(lapd1='57E18848',sfpd1='2EB5FE5B',lvpd1='4B9A5032',csher='71FCC3E8',dsher='71FCC3E8')      # the Fortune & Son Moreland 850, VI's classic pump shotgun, in its builds: one of two officers has it, the other a pistol
+# nothing newer than San Andreas (the user's order): no automatic or tactical shotguns, no rifles for policemen on the beat
+NEW=('Super400','DSG','VF-G1','KVGA','GLR40','PD-90','TMR','AZ1200','Comshot','Verro','VF5C','MCD','Heathen','FRA','FF-50','Boomer');RIFLE='Duke 556'
+def kits(): return {l[:8]:l[9:] for l in open('D:/VDLC/run/kits_named.txt',encoding='utf-8') if re.match('[0-9A-F]{8} ',l)}
+def period(v,t,i,K):
+    """a profile of VI's without weapons of a later time: t = the trade, i = a number of its own"""
+    m=re.search(r'<LoadOut>hash_(\w+)</',v)
+    if not m or t in('sa_fbi','sa_army') or not any(n in K.get(m[1],'') for n in NEW+(RIFLE,)): return v
+    k=MP5 if t=='sa_swat' else (PUMP['lapd1'],PISTOL)[i%2] if t else (KITS['ak'],KITS['uzi'],KITS['mixed'])[i%3];return v.replace(m[0],'<LoadOut>hash_%s</'%k)
+ARMED={**dict.fromkeys(PUMP,PISTOL),'lapdm1':PISTOL,'swat':MP5,'fbi':'4D969388','army':'F337D878'}                       # San Andreas' FBI carries the MP5 (VI: Vom Feuer VF5), its army the M4 (VI: Duke 556, with a pistol)
+armed=lambda v,m: re.sub(r'<LoadOut>.*?</LoadOut>','<LoadOut>hash_%s</LoadOut>'%ARMED[m],v) if m in ARMED else v
 def write_profiles(S):
     """a profile for every person of ours (who they are to the game: weapons, side, role), copied from one of VI's of the same trade: police from police, everybody else from a plain resident"""
     x=open(L+'xml/poppedprofiles.xml',encoding='utf-8').read();P=dict(re.findall(r'    <Key>(\S+?)</Key>\n    <Value>\n(.*?)\n    </Value>\n',x,re.S));kind={q[0]:q[2] for q in json.load(open(W+'ped/all.json'))}
@@ -116,14 +141,17 @@ def write_profiles(S):
     man,woman=plain('Male'),plain('hash_6D155A1B');arms=collections.Counter(re.search(r'<LoadOut>(\S+)</',v)[1] for v in P.values() if '<LoadOut>' in v and '<FactionId>' in v and 'POLICE' not in v);print('weapons of VI gangs',arms.most_common(5));new=''
     empty=lambda v,t: re.sub(r'<%s>.*?</%s>'%(t,t),'<%s/>'%t,v,flags=re.S)
     for m in sorted({m for v in S.values() for m in v}):
-        if m in SERVICE: v=P['hash_'+SERVICE[m]]
+        if m in SERVICE: v=armed(P['hash_'+SERVICE[m]],m)
         else:
             v=empty(woman if kind.get(m) in('CIVFEMALE','PROSTITUTE') else man,'ContentProfiles')
             g=next((i for i,q in enumerate(GANGS) if m in q.split()),None)
-            if g is not None: v=v.replace('<LoadOut/>','<LoadOut>hash_%s</LoadOut>'%KITS[(HARD if g in(4,5,6) else STREET)[GANGS[g].split().index(m)%3]]).replace('<PedRole>Resident<','<PedRole>GangMember<')
+            if g is not None: v=v.replace('<LoadOut/>','<LoadOut>hash_%s</LoadOut>'%'%08X'%joaat(loadouts.name(('BLACK','BLACK','LATIN','LATIN','TRIAD','MOB','TRIAD','LATIN')[g]))).replace('<PedRole>Resident<','<PedRole>GangMember<')
         v=re.sub(r'(<hash_0AEB2D86 value=")\d+',lambda q: q[1]+str(key64('sa_'+m)),v);new+='    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(h('sa_p_'+m),v)
+        if m in GANGSTERS: new+='    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(h('sa_p_%s_bare'%m),re.sub(r'<LoadOut>.*?</LoadOut>','<LoadOut>hash_%08X</LoadOut>'%joaat('LOADOUT_DEFAULT'),v))      # one of three has nothing but the hands: VI's kit without anything; left empty, the gang's own would be used
+        if m in PUMP: new+='    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(h('sa_p_%s_pump'%m),re.sub(r'<LoadOut>.*?</LoadOut>','<LoadOut>hash_%s</LoadOut>'%PUMP[m],v))
     x=everybody(x.replace('  </hash_A8407C78>',new+'  </hash_A8407C78>'),S);open(N+'profiles.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',N+'profiles.xml',N+'sa_profiles','--like',L+'pop/poppedprofiles')
 LAWFUL={'639CCD75':'sa_cop_la','E70641EC':'sa_cop_sf','64FE886E':'sa_cop_lv','3C87DD45':'sa_sheriff','F0E46AEE':'sa_fbi','11CA4541':'sa_cop_la','3F0DC507':'sa_cop_la','3D9D98A5':'sa_cop_la','1CA696ED':'sa_cop_la'}      # VI's forces, by faction; the first four are those law.py puts over Los Santos, San Fierro, Las Venturas and the country
+TACTICAL='<Item>hash_BB895DB5</Item>'
 def everybody(x,S):
     """VI's own profiles wear our people too. Hundreds of lists (drivers of a kind of car, crews, scenes) name them, so the profile is the one door all come through. Trade, weapons, faction and role stay; animals and Jason are left alone"""
     ps=open(L+'xml/hash_0fe1031a00a066f3.xml',encoding='utf-8').read();trade={}
@@ -133,14 +161,17 @@ def everybody(x,S):
             for q in lists['hash_'+l]: trade.setdefault(q,k)
     kind={q[0]:q[2] for q in json.load(open(W+'ped/all.json'))};lady=lambda m: kind.get(m)=='CIVFEMALE'
     beach=sorted({m for k,v in S.items() if 'beachfolk' in k for m in v});pool={(b,f):[m for m in v if lady(m)==f] for b,v in((0,S['sa_anybody']),(1,beach)) for f in(False,True)};assert all(pool.values()),{k:len(v) for k,v in pool.items()}
-    n=collections.Counter();ours={h('sa_p_'+m) for v in S.values() for m in v}
+    n=collections.Counter();ours={h('sa_p_'+m+e) for v in S.values() for m in v for e in('','_pump')};K=kits();assert len(K)>500
     def one(q):
         k,v=q[1],q[2];male='<Item>Male</Item>' in v;female='<Item>hash_6D155A1B</Item>' in v
         if k in ours or k in('Jason','Lucia') or not(male or female): n['left']+=1;return q[0]
         f=re.search(r'<FactionId>hash_(\w+)<',v);t=trade.get(k) or LAWFUL.get(f and f[1]) or ('sa_cop_la' if f and '<Item>POLICE</Item>' in v else 'sa_medic' if '<PedRole>Nurse<' in v else None);i=joaat(k)
+        if t and(t.startswith('sa_cop') or t=='sa_sheriff') and TACTICAL in v: t='sa_swat'                                       # VI's armoured police, whatever force they belong to
         if t: m=S[t][i%len(S[t])];v=v.replace('<Item>hash_6D155A1B</Item>','' if male else '<Item>Male</Item>')      # San Andreas has no women in uniform
         else: c=pool[int('<Item>Beach</Item>' in v),not male];m=c[i%len(c)]
         n[t or('woman' if not male else 'man')]+=1
+        if t in('sa_fbi','sa_army'): v=armed(v,m)
+        o_=v;v=period(v,t,i,K);n['weapons of a later time']+=o_!=v
         for a in('OutfitTags','hash_78355E6E'): v=re.sub(r'<%s>.*?</%s>'%(a,a),'<%s/>'%a,v,flags=re.S)                   # outfits of VI's body
         return '    <Key>%s</Key>\n    <Value>\n%s\n    </Value>\n'%(k,re.sub(r'(<hash_0AEB2D86 value=")\d+',lambda z: z[1]+str(key64('sa_'+m)),v))
     x=re.sub(r'    <Key>(\S+?)</Key>\n    <Value>\n(.*?)\n    </Value>\n',one,x,flags=re.S);print("VI's profiles",dict(n));return x

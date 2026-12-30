@@ -1,0 +1,17 @@
+cargo-features = ["trim-paths"]
+
+[package]
+name = "clipmake"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+or-io = { path = "../openrage/crates/io/or-io", features = ["gta6"] }
+serde_json = "1"
+
+[profile.release]
+trim-paths = "all"
+
+[workspace]

@@ -51,14 +51,14 @@ def archive(name,r):
 def main(more=()):
     r=rows();nav=[q for q in r if q[0].startswith('navmesh')];o='D:/SADLC/out/navmeshes0.rpf'                 # the level itself opens this one in place of VI's (vdlc_level.txt)
     if 'nonav' not in sys.argv: j,x=archive(NAME+'-nav',nav);shutil.move(x.now,o);print(len(nav),'files of walkable ground',os.path.getsize(o)>>20,'MB');shutil.rmtree(j.folder,ignore_errors=True)
-    own=[q for q in r if re.fullmatch(r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack|pavement_nodes\d+|psp_.*',q[0])]                                   # so with the roads and the pavements: the game looks for them only in the level's own archives
+    own=[q for q in r if re.fullmatch(r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack|junctions|pavement_nodes\d+|psp_.*',q[0])]                                   # so with the roads and the pavements: the game looks for them only in the level's own archives
     from concurrent.futures import ThreadPoolExecutor
     def paths(f,p):                                                                                                        # each archive has its own job folder, so they are made side by side
         q=[a for a in own if re.fullmatch(p,a[0])]
         if q and 'nopaths' not in sys.argv: j,x=archive(NAME+'-'+f,q);shutil.move(x.now,'D:/SADLC/out/%s.rpf'%f);print(len(q),'files of',f,flush=True);shutil.rmtree(j.folder,ignore_errors=True)
-    if 'roadsonly' in sys.argv: return paths('road_nodes',r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack')
+    if 'roadsonly' in sys.argv: return paths('road_nodes',r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack|junctions')
     if 'trainsonly' in sys.argv: return paths('pedschedules','psp_.*')
-    pool=ThreadPoolExecutor(3);jobs=[pool.submit(paths,f,p) for f,p in(('road_nodes',r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack'),('pavement_nodes',r'pavement_nodes\d+'),('pedschedules','psp_.*'))]
+    pool=ThreadPoolExecutor(3);jobs=[pool.submit(paths,f,p) for f,p in(('road_nodes',r'nodes\d+|coarsegraph\w+|trainstationdata|traintrack|junctions'),('pavement_nodes',r'pavement_nodes\d+'),('pedschedules','psp_.*'))]
     R=[q for q in r if q not in nav and q not in own];j,x=archive(NAME+'-pack',R)
     top=j.tmp('top/x')[:-2];os.replace(x.now,j.tmp('top/'+META));read=lambda f: open(T+'pack/'+f,encoding='utf-8').read().replace('mapport_cayo',NAME)
     def put(n,s): open(j.tmp('top/'+n),'w',encoding='utf-8',newline='\n').write(s)
@@ -68,5 +68,5 @@ def main(more=()):
     for n,_,f in more: x.do('add','--name',n,'--with',f,'--class','0xFF' if n.endswith('.meta') else pack.DATA_FILE)                     # text is a plain file to the game, not a resource
     x.do('defrag');o='D:/SADLC/out/%s.rpf'%NAME;shutil.move(x.now,o);print(len(R),'files, pack',os.path.getsize(o)>>20,'MB');shutil.rmtree(j.folder,ignore_errors=True)
     for q in jobs: q.result()
-POP=((('data/test_metapeds','','D:/SADLC/work/ped/peds-vi.pso'),) if 'pedtest' in sys.argv else ())+(('data/sa_pedsets','',L+'pop/new/sa_pedsets'),('data/sa_profiles','',L+'pop/new/sa_profiles'),('data/sa_wishes','',L+'pop/new/sa_wishes'),('data/sa_vehsets','',L+'pop/new/sa_vehsets'),('data/sa_vehscen','',L+'pop/new/sa_vehscen'),('data/sa_vehcustom','',L+'pop/new/sa_vehcustom'),('data/sa_dispatch','',L+'pop/new/sa_dispatch'),('data/sa_wanted','',L+'pop/new/sa_wanted'),('data/sa_perschars','',L+'trains/sa_perschars'),('data/sa_transport','',L+'trains/sa_transport'),('data/sa_pedschedules.meta','',L+'trains/sa_pedschedules.meta'))
+POP=((('data/test_metapeds','','D:/SADLC/work/ped/peds-vi.pso'),) if 'pedtest' in sys.argv else ())+(('data/sa_pedsets','',L+'pop/new/sa_pedsets'),('data/sa_profiles','',L+'pop/new/sa_profiles'),('data/sa_wishes','',L+'pop/new/sa_wishes'),('data/sa_vehsets','',L+'pop/new/sa_vehsets'),('data/sa_vehscen','',L+'pop/new/sa_vehscen'),('data/sa_vehcustom','',L+'pop/new/sa_vehcustom'),('data/sa_dispatch','',L+'pop/new/sa_dispatch'),('data/sa_wanted','',L+'pop/new/sa_wanted'),('data/sa_perschars','',L+'trains/sa_perschars'),('data/sa_transport','',L+'trains/sa_transport'),('data/sa_metapeds','',L+'pop/new/sa_metapeds'),('data/sa_personality','',L+'pop/new/sa_personality'),('data/sa_loadouts.meta','',L+'pop/new/sa_loadouts.meta'),('data/sa_pedschedules.meta','',L+'trains/sa_pedschedules.meta'))
 if __name__=='__main__': main([q for q in POP if 'nopop' not in sys.argv])

@@ -48,7 +48,7 @@ def bodies(names,like='cs_ricky_diaz_legacypedcs_mr1_000_fullbody_ws00'):
         X[f]=open(P+'man/%s.xml'%f,encoding='utf-8').read()
     row=lambda x,k: next(m[0] for m in re.finditer(r'    <Key value="(\d+)"/>\n    <Value>\n.*?\n    </Value>\n',x,re.S) if int(m[1])==k)
     BODY,AB,NM=('hash_D66228BE','_full',key64(like+'_full')),('albedos','_ab',0xFC9DDF74E2D68700),('normals','_nm',0xC835D60FA35C4F89)
-    for out,f,tags in(('metapeds','m_r',(BODY,)),('textures','tex',(AB,NM))):      # two files, as the game has: the converter writes only what the file it copies from has
+    for out,f,tags in(('metapeds','m_r',(BODY,)),('textures','tex',(AB,NM,('materials','_m',key64(like+'_c0_000_m'))))):      # two files, as the game has: the converter writes only what the file it copies from has
         x=X[f];parts=[]
         for tag in('hash_D66228BE','albedos','normals','materials','animatedNormalMaps'):
             k,mine=0,[]
@@ -56,29 +56,37 @@ def bodies(names,like='cs_ricky_diaz_legacypedcs_mr1_000_fullbody_ws00'):
                 if t==tag: k=key;mine=[n for n in names if n.endswith(end)]
             parts+=mine;o=row(X[f],k) if mine else ''
             new=''.join(re.sub(r'(<hash_20BFFBA8 value=")\d+',lambda m: m[1]+str(key64(n+'_set')),re.sub(r'(<guidLd value=")\d+',r'\g<1>0',o.replace(str(k),str(key64(n))))) for n in mine)
+            if tag=='materials':                                          # how a part throws back the light: this entry names the two pictures (shine.py)
+                for n in mine:
+                    for e in('a','b'): assert str(key64(like+'_c0_000_m'+e)) in new;new=new.replace(str(key64(like+'_c0_000_m'+e)),str(key64(n+e)),1)
             x=re.sub(r'  <%s>\n.*?  </%s>\n|  <%s/>\n'%(tag,tag,tag),lambda m: '  <%s>\n%s  </%s>\n'%(tag,new,tag) if new else '  <%s/>\n'%tag,x,count=1,flags=re.S)
         open(B+out+'.xml','w',encoding='utf-8',newline='\n').write(x);run('meta','from-xml',B+out+'.xml',B+out,'--like',P+'man/'+f)
         run('meta','to-xml',B+out,B+'check.xml','--anyway');y=open(B+'check.xml',encoding='utf-8').read();assert all(y.count(str(key64(n)))==2 for n in parts),'the list was not written whole'
         print(out,len(parts))
 def bank(names):
     """the colour textures of people. The game looks for them (colour and relief) only in its banks of tiled textures (.ttpf, TILED_TEXTURE_FILE), which lie beside the packs as plain files. Ours starts from
-    the smallest one of the game, with 5 textures: each is replaced, then the keys, which stand in rising order behind the 5 descriptions of 16 bytes at 0x110"""
+    a small one of the game, with 43 textures: each is replaced, then the keys, which stand in rising order behind the descriptions of 16 bytes, 0x10 after the word ETPF. The game holds 256 banks at most, its
+    own 63 among them, and falls with one more: so not one bank for every few textures"""
+    MANY=43
     import subprocess
     out=[]
     # the relief too: without it the game bends the light along the picture, and where a picture is mirrored one half of the body gets dark
     from PIL import Image
     Image.new('RGB',(64,64),(128,128,255)).save(B+'flat.png');T=[(key64('sa_%s_ab'%m),B+m+'.png',('bc1','--srgb','--mips','7')) for m in names]+[(key64(FLAT),B+'flat.png',('bc5','--linear','--mips','5'))]
-    T+=[(key64('sa_people_spare%d'%k),B+'flat.png',('bc5','--linear','--mips','5')) for k in range(-len(T)%5)]
+    for m in SHINE: T+=[(key64('sa_%s_ma'%m),P+m+'_ma.png',('bc7','--linear','--mips','7')),(key64('sa_%s_mb'%m),P+m+'_mb.png',('bc1','--linear','--mips','7')),(key64('sa_%s_nm'%m),P+m+'_nm.png',('bc5','--linear','--mips','7'))]
+    # the number plates of Las Venturas and San Fierro (plates.py); the plugin points two plates of the game at them
+    if os.path.exists(W+'plates/plates.json'): T+=[(k,f,('bc1','--srgb','--mips','8')) for k,f in json.load(open(W+'plates/plates.json'))]
+    T+=[(key64('sa_people_spare%d'%k),B+'flat.png',('bc5','--linear','--mips','5')) for k in range(-len(T)%MANY)]
     def one(i):
-        l=sorted(T[i:i+5]);now=GAME+'pack/core_restofworld001/data/ttdb/ui/ttdb_ui.ttpf'
+        l=sorted(T[i:i+MANY]);now=GAME+'pack/core_restofworld/data/ttdb/ui/ttdb_ui.ttpf'
         for k,(key,pic,form) in enumerate(l):
             to=B+'bank%d_%d.ttpf'%(i,k&1);r=subprocess.run([EXE,'ttpf','replace',now,'#%d'%k,pic,'-o',to,'--format',*form],capture_output=True,text=True);now=to
             if r.returncode: raise SystemExit(r.stderr)
-        b=bytearray(open(now,'rb').read());assert b[0x100:0x104]==b'ETPF' and struct.unpack_from('<I',b,0x108)[0]==5
-        struct.pack_into('<5Q',b,0x160,*[x[0] for x in l]);n='%s_%d'%(NAME,i//5);open('D:/SADLC/out/%s.ttpf'%n,'wb').write(b)
+        b=bytearray(open(now,'rb').read());at=b.index(b'ETPF');assert at%0x100==0 and struct.unpack_from('<I',b,at+8)[0]==MANY
+        struct.pack_into('<%dQ'%MANY,b,at+0x10+16*MANY,*[x[0] for x in l]);n='%s_%d'%(NAME,i//MANY);open('D:/SADLC/out/%s.ttpf'%n,'wb').write(b)
         for k in(0,1): os.remove(B+'bank%d_%d.ttpf'%(i,k))
         return n
-    with ThreadPoolExecutor(8) as t: out=list(t.map(one,range(0,len(T),5)))
+    with ThreadPoolExecutor(8) as t: out=list(t.map(one,range(0,len(T),MANY)))
     return out
 # whose entry in the game's list of people each of ours starts from: it says how somebody moves, what they carry, and that a policeman is one ('Cop')
 MAN,WOMAN,COP,TROOPS='a_m_x_aa_activewear_casual_mixed_mid_00','a_f_x_aa_activewear_casual_mixed_mid_00',0xC5947F04,0x6C5401B7
@@ -87,6 +95,27 @@ def like_of(n):
     if m in('swat','fbi','army'): return TROOPS
     if kind=='COP' or m in('tenpen','pulaski','hern'): return COP
     return WOMAN if kind in('CIVFEMALE','PROSTITUTE') else MAN
+# how each moves: San Andreas names a group of animations for every person (peds.ide), VI a style for its people ('<kind>_male', '<kind>_female'; the old people's has no name we know). Those who only walk get one of the ways of standing VI's own have
+GAIT={'woman':'ambient_female','sexywoman':'ambient_female','pro':'stripper_female','busywoman':'tourist_female','oldwoman':'hash_CC927547','oldfatwoman':'hash_CC927547','jogwoman':'body_builder_female',
+      'man':'ambient_male','gang1':'gang_male','gang2':'kolt_male','oldman':'hash_467F4FB8','fatman':'ambient_male','jogger':'body_builder_male','skate':'body_builder_male','swat':'swat_male'}
+STAND={'ambient_female':('hash_85439F41','hash_88065327','female_neutral'),'ambient_male':('hash_FDE1B414','hash_900743E9')}
+TALLER=.05                                                                                                           # VI's own field for people of different heights: up to this much more or less than their size
+def moves(e,n,i):
+    g=GROUP.get(n[3:],'man');lady=like_of(n)==WOMAN;k=GAIT.get(g,'ambient_male')
+    if lady and not(k.endswith('_female') or k=='hash_CC927547'): k='ambient_female'                                 # never a man's walk for a woman, or the other way round
+    if not lady and (k.endswith('_female') or k=='hash_CC927547'): k='ambient_male'
+    h=lambda w: w if w.startswith('hash_') else 'hash_%08X'%joaat(w)
+    def put(e,t,v): e,c=re.subn(r'<%s>[^<]*</%s>'%(t,t),'<%s>%s</%s>'%(t,h(v),t),e);assert c==1,(n,t);return e
+    if like_of(n) not in(COP,TROOPS): e=put(e,'hash_877619B0',k)
+    gang=next((i for i,q in enumerate(pop.GANGS) if n[3:] in q.split()),None)                                          # who they are to the game: VI's street gang, or its other gangs. This chooses how they hold and fire a gun, and how they behave
+    if gang is not None: k,stand,who=(('gang_san4san','hash_034288C4','gang_san4san') if gang in(0,1) else ('gang_male','hash_900743E9','hash_50B1CB18'));e=put(e,'hash_877619B0',k);e=put(e,'hash_DF0E1FB5',stand);e=put(e,'hash_24F58FE0',who)
+    elif k in STAND and like_of(n) in(MAN,WOMAN): e=put(e,'hash_DF0E1FB5',STAND[k][i%len(STAND[k])])
+    e,c=re.subn(r'<hash_809961BB value="[^"]*"/>','<hash_809961BB value="%s"/>'%TALLER,e);assert c==1;WALKS[k if like_of(n) in(MAN,WOMAN) else 'the law']+=1;return e
+import collections,pop
+WALKS=collections.Counter();GROUP={}
+for l in open(G+'data/peds.ide',encoding='latin1'):
+    q=[v.strip().lower() for v in l.split('#')[0].split(',')]
+    if len(q)>6 and q[0].isdigit(): GROUP[q[1]]=q[5]
 def lists(names,like='cs_ricardo_diaz'):
     """our own two lists. Each of ours is a copy of the entry of a person of the game with its name changed"""
     import subprocess
@@ -103,12 +132,12 @@ def lists(names,like='cs_ricardo_diaz'):
     entry=lambda k: by.get('hash_%08X'%num(k)) or by[k]
     # This list isn't named in our pack's change set: it would come too late. The lists of wished people are put together before the packs are opened, and one whose people the game
     # doesn't know yet is barred for good. The plugin reads it right after the game's own list (vdlc_level.txt, `path + ours`)
-    open(B+'peds.xml','w',encoding='utf-8',newline='\n').write(x[:m[0].start()]+''.join(entry(like_of(n)) for n in names)+x[m[-1].end():]);run('meta','from-xml',B+'peds.xml',B+'peds','--like',src+'.pso')
+    open(B+'peds.xml','w',encoding='utf-8',newline='\n').write(x[:m[0].start()]+''.join(moves(entry(like_of(n)),n,i) for i,n in enumerate(names))+x[m[-1].end():]);run('meta','from-xml',B+'peds.xml',B+'peds','--like',src+'.pso')
     b=bytearray(open(B+'peds','rb').read());end=struct.unpack_from('>I',b,4)[0];at=0;key=lambda n: struct.pack('<QII',key64(n),joaat(n),joaat(n));old=open(src+'.pso','rb').read()
     for n in names:
         two=struct.pack('<II',*[num(like_of(n))]*2);i=old.index(two)                # its 64-bit name stands before the two short ones
         at=b.index(old[i-8:i+8],at,end);b[at:at+16]=key(n);at+=16
-    open(B+'peds','wb').write(regions.closed(bytes(b[:-20])))
+    print('ways to walk',dict(WALKS));open(B+'peds','wb').write(regions.closed(bytes(b[:-20])))
     # outfits: this file takes the place of the game's, so it is the whole list and ours. A hash table of 4096 rows of 24 bytes from 0x50 on: the row is the lowest 12 bits of the
     # name, or the next free one; behind it the number of rows and how many are used
     b=bytearray(open(P+'outfits-vi.pso','rb').read());size,used=struct.unpack_from('<II',b,0x50+24*4096);assert size==4096 and used+len(names)<4000,(size,used);row=lambda k: 0x50+24*(k&4095)
@@ -125,10 +154,17 @@ def lists(names,like='cs_ricardo_diaz'):
         while any(b[row(k):row(k)+24]): k+=1
         b[row(k):row(k)+24]=struct.pack('<IIIIQ',joaat(n),0,2,2,2+len(H)|(sizes[-1]+len(more))<<20);more+=two[:4]+struct.pack('<I',w[0])+two[8:32]+struct.pack('<II',joaat(n),w[1])+two[40:]
     b[end:end]=more;struct.pack_into('>I',b,4,end+len(more));struct.pack_into('<I',b,H[-1]+4,sizes[-1]+len(more))
+    # the player is made in the first of Jason's outfits (the row with 1 at +0x18), and scripts put others of them on after a death or an arrest. All of them name CJ's outfit instead, so
+    # there is no Jason to be seen while the plugin dresses CJ
+    # NOT done any more (only with 'born'): the outfit is not in Jason's record, the player is made with outfit 0 and the loading waits minutes for it (2026-12-30)
+    if 'sa_cj' in names and 'born' in sys.argv:
+        p=b.find(struct.pack('<II',0x2F6863DD,0x3BA7EDF3));assert p>0 and b[p+0x18]==1;n=0
+        while n<232: assert struct.unpack_from('<I',b,p+32*n+0x18)[0]==(n==0),n;struct.pack_into('<I',b,p+32*n+4,wear('sa_cj')[1]);struct.pack_into('<f',b,p+32*n+0x1C,1.);n+=1
+        print("Jason's outfits that are CJ's now:",n)
     struct.pack_into('<I',b,0x54+24*4096,used+len(names));open(B+'outfits','wb').write(regions.closed(bytes(b[:-20])));print('lists:',len(names),'people of ours, outfits of',used+len(names))
 
 KIND={q[0]:q[2] for q in json.load(open(P+'all.json'))}
-WHO=[l.strip() for l in open(P+'names.txt') if l.strip()];FLAT='sa_flat_nm'
+WHO=[l.strip() for l in open(P+'names.txt') if l.strip()];FLAT='sa_flat_nm';SHINE=[m for m in WHO if os.path.exists(P+m+'_ma.png')]
 PLACE={'metadata':'levels/americas/props/%s_metadata'%NAME,'metapeds':'models/%s_metapeds'%NAME,'textures':'compound_textures/%s_textures'%NAME}
 ITEM='''    <Item>
       <filename>%s</filename>
@@ -145,8 +181,9 @@ def main():
     with ThreadPoolExecutor(8) as t: list(t.map(lambda m: picture('sa_%s_ab'%m,B+m+'.png','bc1'),[m for m in WHO if not os.path.exists(B+'sa_%s_ab.rsc'%m) or os.path.getmtime(B+'sa_%s_ab.rsc'%m)<os.path.getmtime(P+m+'.png')]))
     picture(FLAT,None,'bc5');rows.append((FLAT,pack.TEXTURES,B+FLAT+'.rsc'))
     for m in WHO:
-        o,h='sa_'+m,DIAZ;rows.append((o+'_ab',pack.TEXTURES,B+o+'_ab.rsc'))        # sa_tenpen: the person; sa_tenpen_full, _ab: the parts
-        new={h+'_full':o+'_full',h+'_c0_000_ab':o+'_ab',h+'_c0_000_nm':FLAT}
+        o,h='sa_'+m,DIAZ;rows.append((o+'_ab',pack.TEXTURES,B+o+'_ab.rsc'))
+        # sa_tenpen: the person; sa_tenpen_full, _ab: the parts
+        new={h+'_full':o+'_full',h+'_c0_000_ab':o+'_ab',h+'_c0_000_nm':o+'_nm' if m in SHINE else FLAT,**({h+'_c0_000_m'+e:o+'_m'+e for e in('','a','b')} if m in SHINE else {})}
         def named(b,need):
             b=bytes(b)
             for x,y in new.items():
@@ -154,7 +191,7 @@ def main():
                 if x in need and not k: raise SystemExit('%s is not named here'%x)
             return b
         q=vi_body.unstored(open(P+m+'_0.rsc','rb').read());open(B+o+'_full.rsc','wb').write(vi_body.stored([named(q[0],[h+'_c0_000_ab',h+'_c0_000_nm'])]+[bytes(x) for x in q[1:]]));rows.append((o+'_full',pack.DICTIONARY,B+o+'_full.rsc'))
-        open(B+o+'.rsc','wb').write(vi_body.stored([dressed(named(x,new),o) for x in blocks(RECORD)]));rows.append((o,PERSON,B+o+'.rsc'))
+        open(B+o+'.rsc','wb').write(vi_body.stored([dressed(named(x,[k for k in new if not k.endswith(('_ma','_mb'))]),o) for x in blocks(RECORD)]));rows.append((o,PERSON,B+o+'.rsc'))
     PEOPLE=['sa_'+m for m in WHO]
     if 'study' in sys.argv:                                                     # which part does the game not take? the name alone; the body; the textures
         sw=lambda b,xy: [b:=b.replace(struct.pack('<Q',key64(x)),struct.pack('<Q',key64(y))).replace(struct.pack('<I',joaat(x)),struct.pack('<I',joaat(y))) for x,y in xy][-1] if xy else b
@@ -181,7 +218,7 @@ def main():
     put('setup2.xml',each(read('setup2.xml'),'contentChangeSetGroups',lambda n: '    <Item>\n      <NameHash>%s</NameHash>\n      <ContentChangeSets>\n        <Item>%s</Item>\n      </ContentChangeSets>\n    </Item>\n'%(phase[n],n)))
     for n,l in sets.items(): put('changesets/ccs_%s.meta'%n,re.sub(r'<id>.*?</id>','<id>%s</id>'%n,re.sub(r'(<fileList>\n).*?(  </fileList>)',lambda m: m[1]+''.join(ITEM%(f if ':/' in f else '$(target)/'+f,k) for f,k in l)+m[2],read('changeset.meta'),flags=re.S)))
     for what,f in parts.items(): os.replace(f,j.tmp('top/'+PLACE[what]))
-    lists(PEOPLE);bodies([r['name'] for r in rows])
+    lists(PEOPLE);bodies([r['name'] for r in rows]+['sa_%s_%s'%(m,e) for m in SHINE for e in('m','nm')])
     x=pack.Archive(j,j.input('seed'));x.now=top;x.do('build','--key-from',j.input('seed'));
     for q in('peds','outfits','metapeds','textures'): x.do('add','--name',PLACE[q] if q in PLACE else 'data/%s_%s'%(NAME,q),'--with',B+q,'--class',pack.DATA_FILE)
     x.do('defrag')

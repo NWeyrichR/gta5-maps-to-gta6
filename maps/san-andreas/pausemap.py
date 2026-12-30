@@ -222,7 +222,7 @@ def picture(L,to,x=1,y=7,px=3):
     I.save(to)
 if __name__=='__main__':
     t0=time.time();L=layers();print({k:len(v[0]) for k,v in L.items()},round(time.time()-t0),'s')
-    if 'picture' in sys.argv: picture(L,'E:/Temp/claude/s/570737819820/scratchpad/pausemap.png');print(round(time.time()-t0),'s');sys.exit()
+    if 'picture' in sys.argv: picture(L,'out/pausemap.png');print(round(time.time()-t0),'s');sys.exit()
     J=[];g=L.pop('ground');np.savez(B+'ground.npz',z=g[0],v=g[1],n=g[2],l=g[3])
     for x in range(-2,5):
         for y in range(2,9): J.append((x,y,'terrain',None,None,None))

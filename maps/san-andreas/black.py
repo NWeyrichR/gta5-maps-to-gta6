@@ -9,7 +9,7 @@ def run():
             p=A.P[k];m=A.D[p[0]][0]
             if (m,round(p[2],1),round(p[3],1)) in gone or m.startswith('gen_door'): continue
             T.append((t-o)@R.T);W+=[k]*len(t)
-        T=np.concatenate(T);W=np.array(W);inner=(T[:,:,1]<.03).all(1)&(T[:,:,1].min(1)<-.6)&(T[:,:,1].min(1)>-9)&(np.abs(T[:,:,0])<5).all(1)&(T[:,:,2].max(1)<4.8)&(T[:,:,2].min(1)>-.8);h=q['half']
+        T=np.concatenate(T);W=np.array(W);inner=(T[:,:,1]<.15).all(1)&(T[:,:,1].min(1)<-.6)&(T[:,:,1].min(1)>-9)&(np.abs(T[:,:,0])<5).all(1)&(T[:,:,2].max(1)<4.8)&(T[:,:,2].min(1)>-.8);h=q['half']
         def rays(T,ok):
          o=set()
          for x0 in(-1.5,-.6,0.,.6,1.5):

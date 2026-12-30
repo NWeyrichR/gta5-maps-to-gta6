@@ -100,6 +100,10 @@ fn apply_water(base: usize, water: &Water, mine: &mut usize) -> Result<usize, u3
         for h in &water.holes {
             left = left.iter().flat_map(|p| cut_out(p, h)).collect();
         }
+        // no sea under a lake: asked for the height of the water the game may take the sea's, and one falls through the lake
+        for q in &ours {
+            left = left.iter().flat_map(|p| cut_out(p, &area_of(q))).collect();
+        }
         left.extend(ours);
         lists.push((c, left));
     }

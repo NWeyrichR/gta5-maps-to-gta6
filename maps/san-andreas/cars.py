@@ -70,6 +70,14 @@ def write():
     for src,out in(('hash_353fcb29cf699413','sa_vehsets'),('hash_c76f024e19456701','sa_vehscen')):
         x=open(L+'xml/%s.xml'%src,encoding='utf-8').read();x=re.sub(r'        <Item>\n          <Name value="(\d+)"/>.*?\n        </Item>\n',swap,x,flags=re.S)
         x=re.sub(r'    <Item type="CAmbientVehicleModelSet">\n.*?\n    </Item>\n',plain,x,flags=re.S)
+        if out=='sa_vehsets':                                                                                       # police on patrol comes out of the traffic itself, wherever the game puts it; plugin/src/patrol.rs gives it its crew and thins it by district
+            y=open(L+'xml/%s.xml'%CUSTOM,encoding='utf-8').read();bike=re.search(ENTRY,re.search(r'    <Item type="CAmbientVehicleModelSet">\n      <Name>hash_5F50A0C9</Name>.*?\n    </Item>\n',y,re.S)[0],re.S)[0]
+            weigh=lambda e,v: re.sub(r'<hash_18514390 value="[^"]+"/>','<hash_18514390 value="%.2f"/>'%v,e,count=1)
+            def beat(m):
+                k=[A.get(int(q),('?',))[0] or '?' for q in re.findall(r'^          <Name value="(\d+)"',m[0],re.M)]
+                if len(k)<5 or sum(c in('cars_sedan','cars_coupe','cars_muscle','cars_suv','cars_pickup','cars_classic','cars_compact') for c in k)<.8*len(k): return m[0]
+                n['lists with police']+=1;return m[0].replace('      </hash_B6B16457>',weigh(POLICE(),.16*len(k))+weigh(bike,.08*len(k))+'      </hash_B6B16457>',1)
+            x=re.sub(SETS,beat,x,flags=re.S)
         if out=='sa_vehscen':
             one=re.search(r'    <Item type="CAmbientVehicleModelSet">\n.*?\n    </Item>\n',x,re.S)[0];tail=one[one.index('      </hash_B6B16457>'):]
             for a,m in OWN.items(): print(a,len(m))
@@ -158,9 +166,9 @@ def parked_maps(rows,flags,side=1000.):
     from kit import Kit,piece,W
     from v2vi import points,maps,vi_body
     I={t:W+'vi/%s.bin'%t for t in maps.TYPE_TEMPLATES};vis=vi_body.read(piece('map-with-points.bin'));C=collections.defaultdict(list);out=[];os.makedirs(N+'parked',exist_ok=True)
-    for k,(s_,x,y,z,h) in enumerate(rows):
+    for k,(s_,x,y,z,h,*kind) in enumerate(rows):
         if 'parktest' in sys.argv and k%2: s_='impaler5'
-        C[int(x//side),int(y//side)].append(points.record(dict(name='sa_car_%d'%k,type='world_vehicle_empty',set=s_,flags=flags,x=x,y=y,z=z,heading=h),(0,0,0)))
+        C[int(x//side),int(y//side)].append(points.record(dict(name='sa_car_%d'%k,type=kind[0] if kind else 'world_vehicle_empty',set=s_,flags=flags,x=x,y=y,z=z,heading=h),(0,0,0)))
     for (i,j),r in sorted(C.items()):
         n='sa_cars_%d_%d'%(i+10,j+10);job=Kit('m_'+n,I);b=points.fill(points.empty_map(job,n,[struct.unpack_from('<3f',q,0x30) for q in r]),vis,r);f=N+'parked/%s.bin'%n;open(f,'wb').write(vi_body.stored([b]));shutil.rmtree(job.folder,ignore_errors=True);out.append((n,f))
     json.dump(out,open(N+'parked.json','w'));print(len(out),'maps of parked cars,',len(rows),'points')

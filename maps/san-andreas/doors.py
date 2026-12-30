@@ -8,7 +8,9 @@ D=json.load(open(F)) if os.path.exists(F) else []
 GONE={(m,round(x,1),round(y,1)) for q in D for m,x,y,z in q['gone']}
 CUBE=np.array([[0,2,1],[1,2,3],[4,5,6],[5,7,6],[0,1,4],[1,5,4],[2,6,3],[3,6,7],[0,4,2],[2,4,6],[1,3,5],[3,7,5]])[:,::-1]
 def frame(q): a=math.radians(q['deg']);return np.array([[math.cos(a),math.sin(a),0],[-math.sin(a),math.cos(a),0],[0,0,1]]),np.array(q['sa'])     # world - sill -> to the right, out, up
-def box(q): return np.array([q['lo'][0]-.1,q['lo'][1]-.1,.06]),np.array([q['hi'][0]+.1,-.03,q['hi'][2]+.2])
+def box(q):
+    if q.get('up'): return np.array([-q['half']-.05,-1.3,.06]),np.array([q['half']+.05,.15,q['high']+.1])      # the room itself stands aloft (aloft.py): only the doorway is open here
+    return np.array([q['lo'][0]-.1,q['lo'][1]-.1,.06]),np.array([q['hi'][0]+.1,-.03,q['hi'][2]+.2])
 def key(s): return 'sa_d_'+'_'.join(map(str,sorted(s)))                                     # a patch is named after all doors whose rooms it lies in: it goes while the player is in any of them
 R_=[max(math.hypot(q[e][0],q[f][1]) for e in('lo','hi') for f in('lo','hi')) for q in D]
 def closed(model,p): return model in FAUX or (model,round(p[2],1),round(p[3],1)) in GONE
@@ -46,12 +48,21 @@ def parted(c,p,turn):
             a,b=split(np.concatenate([T[near]]+B),lo,hi)
             if not b and not sin: new.append((have,c_));continue
             mk=lambda L,bx,sp: [*c_[:3],sp,bx,back(np.array(L)) if len(L) else np.zeros((0,3)),np.arange(3*len(L)).reshape(-1,3),*c_[7:]]
-            new.append((have|{i},mk(b,[],sin)));w=mk(list(T[~near])+a,keep,S)
+            if not q.get('up'): new.append((have|{i},mk(b,[],sin)))
+            w=mk(list(T[~near])+a,keep,S)
             if len(w[6]) or keep or S: new.append((have,w))
         o=new
-    return [(h or None,c_,p[5:9],at) for h,c_ in o]
+    return [(h or None,c_,p[5:9],at) for h,c_ in o if not any(D[i].get('up') for i in h)]
+def sills():
+    """for the doorways whose room stands aloft: a floor behind the sill, and further in a wall for people, bullets and the camera; the player is gone before he reaches it. -> [(collision, turn, place)]"""
+    o=[]
+    for q in D:
+        if not q.get('up'): continue
+        a=math.radians(q['deg'])/2;w=q['half']+.1
+        for mark,box in(('SEE',((-w,-1.3,-.2),(w,.05,-.01),0)),('WALL',((-w,-1.2,0.),(w,-.95,q['high']+.1),0))): o.append((['','',mark,[],[box],np.zeros((0,3)),np.zeros((0,3),int),np.zeros(0,int)],(0.,0.,-math.sin(a),math.cos(a)),np.array(q["sa"],float)))
+    return o
 def write(path,key64,made):
-    """vdlc_doors.txt of the plugin"""
+    """vdlc_doors.txt of the plugin; the last number is how high above the room stands, 0: at its door"""
     with open(path,'w',newline='\n') as f:
-        f.write('# made by doors.py: sill x y z, direction, half width, height, room lowest x y z, highest x y z, patches\n')
-        for i,q in enumerate(D): f.write('%.3f %.3f %.3f %.3f %.3f %.3f %s %s %s\n'%(*q['at'],q['deg'],q['half'],q['high'],' '.join('%.2f'%v for v in q['lo']),' '.join('%.2f'%v for v in q['hi']),','.join('%016x'%key64(n) for n in sorted(made) if n[:5]=='sa_d_' and str(i) in n[5:].split('_')) or '0'))
+        f.write('# made by doors.py: sill x y z, direction, half width, height, room lowest x y z, highest x y z, patches, height\n')
+        for i,q in enumerate(D): f.write('%.3f %.3f %.3f %.3f %.3f %.3f %s %s %s %.1f\n'%(*q['at'],q['deg'],q['half'],q['high'],' '.join('%.2f'%v for v in q['lo']),' '.join('%.2f'%v for v in q['hi']),','.join('%016x'%key64(n) for n in sorted(made) if n[:5]=='sa_d_' and str(i) in n[5:].split('_')) or '0',q.get('up') or 0))

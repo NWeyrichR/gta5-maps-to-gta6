@@ -2,13 +2,23 @@
 //! Writes what the game opens as a package or as DLC to vdlc.log and copies the headers and lists to the folder in vdlc.txt.
 mod eyes;
 mod gangs;
+mod hop;
 mod doors;
 mod portal;
 mod names;
 mod people;
 mod water;
 mod trains;
+mod lakes;
 mod watch;
+mod tips;
+mod plates;
+mod sea;
+mod patrol;
+mod cheats;
+mod mayhem;
+mod coords;
+mod heights;
 use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -337,6 +347,21 @@ unsafe extern "system" fn one_more(item: usize) -> usize {
     let at = get::<usize>(item).unwrap_or(0);
     let ours = if want.is_empty() || at == 0 { Vec::new() } else { let p = cstr(at).to_lowercase(); want.iter().filter(|(x, to)| *x == p && to.len() < 127).collect() };
     let (row, like) = (get::<[u8; 0xC0]>(at), get::<[u8; 0x20]>(item));
+    // "platform:/packs/x => pack:/y": a file of the game's own packs is exchanged here, just before it is read; earlier, under another name, it would not be switched on
+    static OURS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    let other = OURS.get_or_init(|| std::fs::read_to_string(here().join("vdlc_level.txt")).unwrap_or_default().lines().filter(|l| l.starts_with("platform:/packs/")).filter_map(|l| l.split_once("=>")).map(|(a, b)| (a.trim().to_lowercase(), b.trim().to_string())).collect());
+    if at != 0 && !other.is_empty() {
+        let p = cstr(at).to_lowercase();
+        if let Some((_, to)) = other.iter().find(|(a, to)| *a == p && to.len() < 127) {
+            if writable(at, 0x80) {
+                if let Some((drive, _)) = to.split_once(":/") {
+                    for (name, file) in std::fs::read_to_string(here().join("vdlc_packs.txt")).unwrap_or_default().lines().filter_map(|l| l.trim().split_once(' ')) { if name == drive { drive_of(name, file); } }
+                }
+                std::ptr::copy_nonoverlapping(format!("{to}\0").as_ptr(), at as *mut u8, to.len() + 1);
+                log(&format!("{p}: {to} read instead"));
+            }
+        }
+    }
     let r = go(item);
     for (x, to) in ours {
         let (Some(mut row), Some(mut like)) = (row, like) else { break };
@@ -504,11 +529,32 @@ unsafe fn hand() {
     let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
     let _ = std::fs::write(here().join("vdlc_at.txt"), format!("{:.2} {:.2} {:.2}\n", f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)));
     new_game(f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32), GetTickCount64());
+    coords::here_is([f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)], [me[0], me[1]]);
     water::keep();
     let file = here().join("vdlc_do.txt");
     let Ok(orders) = std::fs::read_to_string(&file) else { return };
     if std::fs::remove_file(&file).is_err() { return; }
     for l in orders.lines() {
+        // tip type style(hex) seconds words; texts part-of-a-text
+        if l.trim() == "riders" { patrol::riders(); continue; }
+        if l.trim() == "rooms" { doors::told(); continue; }
+        if let Some(r) = l.trim().strip_prefix("hop ") { let v: Vec<f32> = r.split_whitespace().filter_map(|x| x.parse().ok()).collect(); if v.len() == 3 { hop::ask([v[0], v[1], v[2]]); } continue; }
+        if let Some(r) = l.trim().strip_prefix("water ") { // "water x y z": the game's own answer to how high the water stands there
+            let v: Vec<f32> = r.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+            if v.len() == 3 { static OUT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4]; let p = OUT.as_ptr() as u64; let xy = (v[1].to_bits() as u64) << 32 | v[0].to_bits() as u64; let mut say = String::new();
+                for f in [0x4A8_7930usize, 0x4A8_79A0] { OUT[0].store(0, Relaxed); let r = timed(f, &[xy, v[2].to_bits() as u64, p])[0] as u8; say += &format!(" {} {:.2}", r & 1, f32::from_bits(OUT[0].load(Relaxed) as u32)); }
+                log(&format!("water {} {}:{say}", v[0], v[1])); }
+            continue;
+        }
+        if let Some(r) = l.strip_prefix("cheat ") { cheats::word(r.trim()); continue; }
+        // weapon <weapon> <build> <how counted> <how much> <place> <flags>, all hex: to CJ, for tests
+        if let Some(r) = l.strip_prefix("weapon ") { let v: Vec<u32> = r.split_whitespace().filter_map(|x| u32::from_str_radix(x, 16).ok()).collect(); if let Ok(k) = <[u32; 6]>::try_from(v) { cheats::weapon(k); } continue; }
+        if let Some(r) = l.strip_prefix("texts ") { names::find_words(BASE.load(Relaxed), r); continue; }
+        if let Some(r) = l.strip_prefix("tip ") {
+            let f: Vec<&str> = r.splitn(4, ' ').collect();
+            if let [kind, style, secs, words] = f[..] { tips::tip(kind.parse().unwrap_or(11), u32::from_str_radix(style, 16).unwrap_or(0), secs.parse().unwrap_or(5.0), words); }
+            continue;
+        }
         // nat address(hex) values(hex, 64 bits each): one of the script functions of the game, with its answer
         if let Some(r) = l.strip_prefix("nat ") {
             let v: Vec<u64> = r.split_whitespace().filter_map(|x| u64::from_str_radix(x, 16).ok()).collect();
@@ -519,6 +565,7 @@ unsafe fn hand() {
         if let Some(rest) = l.strip_prefix("person ") { people::want(rest, false); continue; }
         if let Some(rest) = l.strip_prefix("player ") { people::want(rest, true); continue; }
         if let Some(rest) = l.strip_prefix("copy ") { copy(rest.trim()); continue; } // a file of the game, to the study folder
+        if let Some(rest) = l.strip_prefix("plate ") { let me = native(0x450_4480, &[]); plates::study(me, u64::from_str_radix(rest.trim(), 16).unwrap_or(0)); continue; }
         if let Some(rest) = l.strip_prefix("poke ") { // poke x value bytes
             let w: Vec<usize> = rest.split_whitespace().map(value).collect();
             if w.len() == 3 && writable(w[0], w[2].min(8)) { std::ptr::copy_nonoverlapping(w[1].to_le_bytes().as_ptr(), w[0] as *mut u8, w[2].min(8)); log(&format!("written {l}")); }
@@ -567,7 +614,7 @@ unsafe fn hand() {
         match (w.first().copied(), &n[..]) {
             (Some("go"), [x, y, z]) => { let v = vector(*x, *y, *z); native(SET_ENTITY_COORDS_NO_OFFSET, &[me[0], me[1], v[0], v[1], 0, 0, 0, 0]); }
             // the game's own way for the player: it waits until the place is loaded. ground 1: down to the ground. The one above, called while the player stands frozen, can wait forever for the physics
-            (Some("jump"), [x, y, z, heading, ground]) => { let v = vector(*x, *y, *z); native(START_PLAYER_TELEPORT, &[0, v[0], v[1], heading.to_bits() as u64, 1, (*ground != 0.0) as u64, 0, 0, 0, 0]); }
+            (Some("jump"), [x, y, z, heading, ground]) => { let v = vector(*x, *y, *z); teleport(&[0, v[0], v[1], heading.to_bits() as u64, 1, (*ground != 0.0) as u64, 0, 0, 0, 0]); }
             (Some("hold"), [on]) => { native(FREEZE_ENTITY_POSITION, &[me[0], me[1], (*on != 0.0) as u64]); }
             (Some("scripts"), []) => {
                 native(0x446_1FA0, &[]);
@@ -583,6 +630,59 @@ unsafe fn hand() {
             (Some("fog"), [on]) => FOG.store((*on == 0.0) as usize, Relaxed),
             (Some("kill"), [id]) => { native(0x446_8B10, &[*id as u64]); }
             (Some("reveal"), [step]) => { reveal(*step); }
+            // study: the player in the nearest empty vehicle, put at a place and thrown ahead
+            (Some("ram"), [x, y, z, h, v]) => {
+                let ride = native(0x4BF_5050, &[me[0], me[1], 0]);
+                let car = if ride[1] != 0 { Some([ride[0], ride[1]]) } else {
+                    let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
+                    let far = |c: &[u64; 2]| { let q = native(GET_ENTITY_COORDS, &[c[0], c[1], 1]); let d = |i: usize, s: u32| f32::from_bits((q[i] >> s) as u32) - f32::from_bits((p[i] >> s) as u32); d(0, 0).hypot(d(0, 32)) };
+                    plates::cars(me).into_iter().filter(|c| native(patrol::FREE, &[c[0], c[1], u32::MAX as u64])[0] & 1 == 1).min_by(|a, b| far(a).total_cmp(&far(b))) // never one with a driver: two in a seat broke the game
+                };
+                if let Some(c) = car {
+                    if ride[1] == 0 { native(0x4BF_8EA0, &[me[0], me[1], c[0], c[1], u64::MAX]); }
+                    let w = vector(*x, *y, *z);
+                    native(SET_ENTITY_COORDS_NO_OFFSET, &[c[0], c[1], w[0], w[1], 0, 0, 0, 0]);
+                    native(0x3C1_3B80, &[c[0], c[1], (*h as f32).to_radians().to_bits() as u64]);
+                    native(0x4A9_4020, &[c[0], c[1], 1, 0, 0]);
+                    native(0x4A9_33C0, &[c[0], c[1], (*v as f32).to_bits() as u64, 0]);
+                    log(&format!("ram: {:x} {:x}", c[0], c[1]));
+                } else { log("ram: no vehicle near"); }
+            }
+            // study: the nearest empty vehicle, of the police (1) or any other (0), is put at this place with this heading
+            (Some("bring"), [police, x, y, z, heading]) => {
+                let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
+                let far = |c: &[u64; 2]| { let q = native(GET_ENTITY_COORDS, &[c[0], c[1], 1]); let d = |i: usize, s: u32| f32::from_bits((q[i] >> s) as u32) - f32::from_bits((p[i] >> s) as u32); d(0, 0).hypot(d(0, 32)) };
+                let car = plates::cars(me).into_iter().filter(|c| {
+                    let kind = native(0x3C0_A460, c)[0];
+                    (kind == 0xbf0a_70c5_2349_c98f) == (*police != 0.0) && native(patrol::FREE, &[c[0], c[1], u32::MAX as u64])[0] & 1 == 1
+                }).min_by(|a, b| far(a).total_cmp(&far(b)));
+                if let Some(c) = car {
+                    let v = vector(*x, *y, *z);
+                    native(SET_ENTITY_COORDS_NO_OFFSET, &[c[0], c[1], v[0], v[1], 0, 0, 0, 0]);
+                    native(0x3C1_3B80, &[c[0], c[1], heading.to_bits() as u64, 1]);
+                    native(0x4A9_4020, &[c[0], c[1], 1, 0, 0]);
+                    log(&format!("bring: {:x} from {:.0} m", c[1], far(&c)));
+                } else { log("bring: none"); }
+            }
+            // study: the player drives about by the game's own task, as fast and with the manners asked for (0 = through everything); no teleport
+            (Some("cruise"), [v, how]) => {
+                let ride = native(0x4BF_5050, &[me[0], me[1], 0]);
+                let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
+                let far = |c: &[u64; 2]| { let q = native(GET_ENTITY_COORDS, &[c[0], c[1], 1]); let d = |i: usize, s: u32| f32::from_bits((q[i] >> s) as u32) - f32::from_bits((p[i] >> s) as u32); d(0, 0).hypot(d(0, 32)) };
+                // a vehicle that has not moved since the last order is stuck or broken: another one
+                static LAST: AtomicU64 = AtomicU64::new(0);
+                let stuck = ride[1] != 0 && { let l = LAST.load(Relaxed); (f32::from_bits(l as u32) - f32::from_bits(p[0] as u32)).hypot(f32::from_bits((l >> 32) as u32) - f32::from_bits((p[0] >> 32) as u32)) < 3.0 };
+                LAST.store(p[0], Relaxed);
+                if stuck { log("cruise: stuck, another vehicle"); }
+                let car = if ride[1] != 0 && !stuck { Some([ride[0], ride[1]]) } else { plates::cars(me).into_iter().filter(|c| c[1] != ride[1] && native(patrol::FREE, &[c[0], c[1], u32::MAX as u64])[0] & 1 == 1).min_by(|a, b| far(a).total_cmp(&far(b))) };
+                if let Some(c) = car {
+                    // through the door, as a person does; the next order drives off
+                    if stuck { native(0x44C_7440, &[me[0], me[1], 0, 0]); }
+                    else if ride[1] == 0 { native(0x4BF_A020, &[me[0], me[1], c[0], c[1], 20_000, u32::MAX as u64, 2f32.to_bits() as u64, 1]); }
+                    else { native(patrol::DRIVE, &[me[0], me[1], c[0], c[1], (*v as f32).to_bits() as u64, *how as u64, 0]); }
+                    log(&format!("cruise: {:x} at {:.0} {:.0}", c[1], f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32)));
+                } else { log("cruise: no empty vehicle near"); }
+            }
             // who of the people around has what weapon and belongs to which group
             (Some("arms"), []) => {
                 let list = room() + 0x4000;
@@ -616,7 +716,7 @@ unsafe fn hand() {
                 let n = get::<u32>(l + 8).unwrap_or(0);
                 log(&format!("near {what}: Some({n})"));
                 // its members stand in it from +0x28, 16 bytes each: model, human?, in a vehicle?, kind of population, place
-                for i in 0..(n as usize).min(32) {
+                for i in 0..(n as usize).min(200) {
                     let Some(e) = get::<[u64; 2]>(l + 0x28 + 16 * i) else { break };
                     let ask = |f: usize| native(f, &[e[0], e[1], 0])[0];
                     let at = native(GET_ENTITY_COORDS, &[e[0], e[1], 1]);
@@ -633,7 +733,7 @@ unsafe fn hand() {
                 let l = get::<usize>(list).unwrap_or(0);
                 let n = get::<u32>(l + 8).unwrap_or(0);
                 log(&format!("walkable ground loaded: {}", native(0x4BC_6A80, &[])[0] as u8));
-                for i in 0..(n as usize).min(32) {
+                for i in 0..(n as usize).min(200) {
                     let Some(e) = get::<[u64; 2]>(l + 0x28 + 16 * i) else { break };
                     native(0x44C_A780, &[e[0], e[1], 40f32.to_bits() as u64, 10]);
                 }
@@ -649,8 +749,8 @@ unsafe fn hand() {
             (Some("stars"), [n]) => {
                 let me = native(PLAYER_PED_ID, &[]);
                 // points alone are stars nobody comes for: first the law has to know of a crime and who it was
-                if *n > 0.0 { let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]); eyes::crime(me, [f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)], eyes::kinds(0), &[0x8F]); }
-                log(&format!("stars: {:?}", eyes::stars(me, *n as usize)));
+                if *n > 0.0 { let p = native(GET_ENTITY_COORDS, &[me[0], me[1], 1]); eyes::crime(me, [f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)], eyes::kinds(if *n < 4.0 { 4 } else { 0 }), &[0x8F]); }
+                eyes::stars(*n as usize);
                 if *n > 0.0 { eyes::sighted(me); }
             }
             // study: tells the law of the player's trespass, crime number k of eyes.rs
@@ -717,12 +817,14 @@ fn guard() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }
+/// study: vdlc_without.txt names parts of the plugin that rest
+fn study_without(part: &str) -> bool { static S: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new(); S.get_or_init(|| std::fs::read_to_string(here().join("vdlc_without.txt")).unwrap_or_default().split_whitespace().map(|w| w.to_string()).collect()).iter().any(|w| w == part) }
 fn study_room() -> bool { static S: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *S.get_or_init(|| here().join("vdlc_rooms_log.txt").exists()) }
 // The level is a list of files; for each the game asks whether to keep it. vdlc_level.txt: one piece of a path per line, files with it are left out; ! in front keeps a file all the same
 static ASKED_FOR: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 // With vdlc_crash.txt present: where an access violation in the game's program happened, and who called (first chance, at most 60 lines)
 #[link(name = "kernel32")]
-extern "system" { fn AddVectoredExceptionHandler(first: u32, f: usize) -> usize; }
+extern "system" { fn GetModuleHandleA(n: *const u8) -> usize; fn AddVectoredExceptionHandler(first: u32, f: usize) -> usize; }
 unsafe extern "system" fn fell(info: *const [usize; 2]) -> i32 {
     static N: AtomicUsize = AtomicUsize::new(0);
     let (rec, ctx) = ((*info)[0], (*info)[1]);
@@ -730,12 +832,46 @@ unsafe extern "system" fn fell(info: *const [usize; 2]) -> i32 {
     let at = *((rec + 16) as *const usize);
     let base = BASE.load(Relaxed);
     if code == 0x8000_0004 && *((ctx + 0x68) as *const usize) & 1 != 0 { return watch::hit(ctx, base); }
+    // outside the game's own image: another module, or a jump into nowhere; the game's part of the stack tells who was there
+    static OUT: AtomicUsize = AtomicUsize::new(0);
+    if code >> 28 == 0xC && (at <= base || at >= base + 0xD00_0000) && OUT.fetch_add(1, Relaxed) < 40 {
+        let r = |o: usize| *((ctx + o) as *const usize);
+        let mut from = Vec::new();
+        for k in 0..400 { match get::<usize>(r(0x98) + 8 * k) { Some(v) => if v > base + 0x1000 && v < base + 0x5F4_0000 { from.push(format!("{:x}", v - base)); if from.len() > 24 { break; } }, None => break } }
+        let near = [("kernel32", GetModuleHandleA(b"kernel32.dll\0".as_ptr())), ("ntdll", GetModuleHandleA(b"ntdll.dll\0".as_ptr())), ("vulkan", GetModuleHandleA(b"vulkan-1.dll\0".as_ptr())), ("d3d12", GetModuleHandleA(b"D3D12Core.dll\0".as_ptr()))].into_iter().filter(|m| m.1 != 0 && at > m.1).min_by_key(|m| at - m.1);
+        log(&format!("FELL OUTSIDE {code:x} at {at:x} ({near:x?}), touching {:x}; rcx {:x} rdx {:x}; stack {}", *((rec + 40) as *const usize), r(0x80), r(0x88), from.join(" ")));
+    }
     if matches!(code, 0xC000_0005 | 0xC000_001D | 0xC000_0094 | 0x8000_0003 | 0xC000_00FD) && at > base && at < base + 0xD00_0000 && N.fetch_add(1, Relaxed) < 60 {
         let r = |o: usize| *((ctx + o) as *const usize);
         let sp = r(0x98);
         let mut from = Vec::new();
         for k in 0..400 { if let Some(v) = get::<usize>(sp + 8 * k) { if v > base + 0x1000 && v < base + 0x5F4_0000 { from.push(format!("{:x}", v - base)); if from.len() > 24 { break; } } } else { break; } }
         log(&format!("FELL {code:x} at {:x}, touching {:x}; rax {:x} rcx {:x} rdx {:x} rbx {:x} rsi {:x} rdi {:x} r8 {:x} r9 {:x} r14 {:x}; stack {}", at - base, *((rec + 40) as *const usize), r(0x78), r(0x80), r(0x88), r(0x90), r(0xA8), r(0xB0), r(0xB8), r(0xC0), r(0xE8), from.join(" ")));
+        // everything a later look may need: all registers, the stack, and what lies around each address among them
+        let mut all = format!("== {code:x} at {:x}, base {base:x}\n", at - base);
+        const NAMES: [&str; 16] = ["rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+        let near = |what: &str, v: usize, all: &mut String| {
+            all.push_str(&format!("{what} {v:x}\n"));
+            if v < 0x1_0000 || (v > base && v < base + 0xD00_0000) { return; }
+            for i in 0..24 { let a = (v & !0xF).wrapping_sub(0x80) + 32 * i; if let Some(b) = get::<[usize; 4]>(a) { all.push_str(&format!("  {a:x}: {:016x} {:016x} {:016x} {:016x}\n", b[0], b[1], b[2], b[3])); } }
+        };
+        for (k, name) in NAMES.iter().enumerate() { near(name, r(0x78 + 8 * k), &mut all); }
+        if let (Some(row), true) = (r(0x90).checked_add(r(0xF0)), r(0xF0) < 0x10_0000) { near("rbx+r15", row, &mut all); near("rbx+r15+100", row + 0x100, &mut all); }
+        for k in 0..96 { if let Some(v) = get::<usize>(sp + 8 * k) { all.push_str(&format!("stack+{:x} {v:x}{}\n", 8 * k, if v > base && v < base + 0xD00_0000 { format!(" = {:x}", v - base) } else { String::new() })); } }
+        // people and vehicles among the addresses on the stack: +0x30 kind (3 vehicle, 4 person), +0x9C number, +0x20 their line in the lists
+        let player = get::<usize>(base + people::JASON).unwrap_or(0);
+        let mut told = std::collections::HashSet::new();
+        for k in 0..900 { let Some(v) = get::<usize>(sp + 8 * k) else { break };
+            for (how, e) in std::iter::once((String::new(), v)).chain((0..40).map(|i| (format!("+{:x} ", 8 * i), get::<usize>(v.wrapping_add(8 * i)).unwrap_or(0)))) {
+                if e < 0x1_0000 || !told.insert(e) { continue; }
+                let (Some(t), Some(kind), Some(n), Some(line)) = (get::<usize>(e), get::<u8>(e + 0x30), get::<u32>(e + 0x9C), get::<usize>(e + 0x20)) else { continue };
+                if !(2..=5).contains(&kind) || n == 0 || n == u32::MAX || t <= base || t >= base + 0xD00_0000 || get::<usize>(line).is_none() { continue; }
+                let names: Vec<String> = (0..12).filter_map(|i| get::<u32>(line + 0x10 + 4 * i)).map(|x| format!("{x:x}")).collect();
+                all.push_str(&format!("who: stack+{:x} {how}{e:x} kind {kind} number {n:x}{} line {}\n", 8 * k, if e == player { " THE PLAYER" } else { "" }, names.join(" ")));
+                log(&format!("who: {how}kind {kind} number {n:x}{}", if e == player { " THE PLAYER" } else { "" }));
+            }
+        }
+        if let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(here().join("vdlc_fell.txt")) { let _ = std::io::Write::write_all(&mut o, all.as_bytes()); }
         for k in [0x90, 0xE8] { let a = r(k) & !0xF; if let Some(b) = get::<[u32; 24]>(a) { log(&format!("  at {a:x}: {b:08x?}")); } }
     }
     0
@@ -750,7 +886,7 @@ unsafe extern "system" fn keep_file(path: usize) -> u64 {
     let ours = OURS.get_or_init(|| std::fs::read_to_string(here().join("vdlc_level.txt")).unwrap_or_default().lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once("=>")).map(|(a, b)| (a.trim().to_lowercase(), b.trim().to_string())).collect());
     if !ours.is_empty() {
         let name = cstr(path).to_lowercase();
-        if let Some((_, to)) = ours.iter().find(|(a, _)| *a == name) {
+        if let Some((_, to)) = ours.iter().find(|(a, _)| *a == name && !a.starts_with("platform:/packs/")) {
             let mut at = [0usize; 6];
             let n = RtlCaptureStackBackTrace(0, 6, at.as_mut_ptr(), std::ptr::null_mut()) as usize;
             if at[..n].contains(&(BASE.load(Relaxed) + 0x274_3C88)) && to.len() < 127 && writable(path, 128) {
@@ -759,6 +895,12 @@ unsafe extern "system" fn keep_file(path: usize) -> u64 {
                 }
                 std::ptr::copy_nonoverlapping(format!("{to}\0").as_ptr(), path as *mut u8, to.len() + 1);
                 log(&format!("{name}: {to} instead"));
+                if study_level() && name.contains("weaponanim") {
+                    let mut at = [0usize; 24];
+                    let n = RtlCaptureStackBackTrace(0, 24, at.as_mut_ptr(), std::ptr::null_mut()) as usize;
+                    let base = BASE.load(Relaxed);
+                    log(&format!("{name} asked by {}", at[..n].iter().map(|a| format!("{:x}", a.wrapping_sub(base))).collect::<Vec<_>>().join(" ")));
+                }
                 return 1;
             }
         }
@@ -854,7 +996,7 @@ unsafe fn new_game(x: f32, y: f32, z: f32, now: u64) {
     let Some(to) = AT.get_or_init(|| { let t = std::fs::read_to_string(here().join("vdlc_newgame_at.txt")).ok()?; let v: Vec<f32> = t.split_whitespace().filter_map(|w| w.parse().ok()).collect(); v.try_into().ok() }) else { return };
     let waited = now.saturating_sub(SINCE.load(Relaxed));
     let next = |s: usize| { STEP.store(s, Relaxed); SINCE.store(now, Relaxed); };
-    let go = || { let v = vector(to[0], to[1], to[2]); native(START_PLAYER_TELEPORT, &[0, v[0], v[1], to[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); };
+    let go = || { let v = vector(to[0], to[1], to[2]); teleport(&[0, v[0], v[1], to[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); };
     let there = (x - to[0]).hypot(y - to[1]) < 5.0 && (z - to[2]).abs() < 4.0;
     match STEP.load(Relaxed) {
         0 | 9 if (x - STORY_START.0).hypot(y - STORY_START.1) < 60.0 => { log("a new game"); NEW.store(1, Relaxed); next(1); } // also one begun from the pause menu, later
@@ -932,14 +1074,32 @@ unsafe fn answers(at: usize) -> bool {
     let end = (0..b.len() - 5).find(|&k| b[k] == 0xE9 && at as i64 + k as i64 + 5 + i32::from_le_bytes([b[k + 1], b[k + 2], b[k + 3], b[k + 4]]) as i64 == BASE.load(Relaxed) as i64 + 0x4D9_DAB0).unwrap_or(0);
     b[..end].windows(4).any(|w| w == [0x48, 0x8B, 0x4E, 0x08])
 }
-// MAP::BLIP_ADD_FOR_COORDS: off for the game's scripts, open for our own icons (names.rs)
-static BLIP_ON: AtomicUsize = AtomicUsize::new(0);
+// MAP::BLIP_ADD_FOR_...: off for the game's scripts, so that the story puts nothing on the map, but open for our own icons (names.rs) and for what the law puts there: the scripts draw the search
+// area of a wanted player this way. All off, the map showed no search area at all
+const MAKERS: [usize; 7] = [0x44B_BFE0, 0x44B_C040, 0x44B_C1C0, 0x44B_C150, 0x44B_C0D0, 0x44B_C230, 0x44B_C290];
+const LAW_STYLES: [u32; 14] = [
+    0x6D6B_E4B8, // asked for as a map area (44BC150) when the chase is over and the heat begins
+    0x3ED1_133E, 0xAC3A_2A2B, 0xBA51_183D, 0x914F_7B04, // the search area of a wanted player, made as volumes (44BC290) the moment the stars come; seen in the game without our map
+    0x4575_7068, // blip_style_wanted_radius
+    0xA0ED_772A, // blip_style_cop
+    0xE793_A75A, // blip_style_cop_persistent
+    0x318C_617C, // blip_style_enemy
+    0xC62E_CC79, 0xA186_D16B, 0xF31D_9A7F, // blip_style_heat_appearance, _outfit, _vehicle
+    0x17CE_5DE0, // blip_wanted_star
+    0x7CB9_547E, // stands between the search area and the enemy in the engine's own list (615A378)
+];
+static BLIP_ON: [AtomicUsize; 7] = [const { AtomicUsize::new(0) }; 7];
 thread_local! { static OUR_ICON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-unsafe extern "system" fn blip(ctx: usize) -> usize {
-    if !OUR_ICON.with(|x| x.get()) { return nothing(ctx); }
-    let go: extern "system" fn(usize) -> usize = std::mem::transmute(BLIP_ON.load(Relaxed));
+unsafe extern "system" fn blip<const K: usize>(ctx: usize) -> usize {
+    static ASKED: std::sync::Mutex<Vec<(usize, u32)>> = std::sync::Mutex::new(Vec::new());
+    let style = get::<usize>(ctx).and_then(get::<u32>).unwrap_or(0);
+    let open = OUR_ICON.with(|x| x.get()) || LAW_STYLES.contains(&style);
+    if let Ok(mut l) = ASKED.lock() { if l.len() < 200 && !l.contains(&(K, style)) { l.push((K, style)); log(&format!("a script asks for a marker {style:08x} by {:x}: {}", MAKERS[K], if open { "made" } else { "left out" })); } }
+    if !open { return nothing(ctx); }
+    let go: extern "system" fn(usize) -> usize = std::mem::transmute(BLIP_ON[K].load(Relaxed));
     go(ctx)
 }
+static BLIPS: [unsafe extern "system" fn(usize) -> usize; 7] = [blip::<0>, blip::<1>, blip::<2>, blip::<3>, blip::<4>, blip::<5>, blip::<6>];
 unsafe fn off_all(base: usize) {
     static DUMMY: AtomicUsize = AtomicUsize::new(0);
     for l in std::fs::read_to_string(here().join("vdlc_off.txt")).unwrap_or_default().lines() {
@@ -947,7 +1107,8 @@ unsafe fn off_all(base: usize) {
         let b: [u8; 12] = get(base + rva).unwrap_or([0; 12]);
         let n = [(&[0x56u8, 0x57, 0x48, 0x83, 0xEC][..], 6), (&[0x56, 0x48, 0x83, 0xEC][..], 5), (&[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC][..], 7), (&[0x48, 0x83, 0xEC][..], 4)].iter().find(|(f, _)| b.starts_with(f)).map_or(0, |x| x.1);
         let answer = answers(base + rva);
-        let r = if rva == 0x44B_BFE0 && n >= 5 { lead(base, rva, &b[..n], blip as *const () as usize, &BLIP_ON) } else if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], if answer { nothing as *const () as usize } else { silent as *const () as usize }, &DUMMY) };
+        let maker = MAKERS.iter().position(|m| *m == rva);
+        let r = if let Some(k) = maker.filter(|_| n >= 5) { lead(base, rva, &b[..n], BLIPS[k] as *const () as usize, &BLIP_ON[k]) } else if n < 5 { Err("not known how it begins") } else { lead(base, rva, &b[..n], if answer { nothing as *const () as usize } else { silent as *const () as usize }, &DUMMY) };
         log(&format!("off {l}: {r:?}{}", if answer { "" } else { ", no answer" }));
     }
 }
@@ -1230,6 +1391,7 @@ static DEAD: AtomicU64 = AtomicU64::new(0); // last moment at which the player w
 static CALM_AT: AtomicUsize = AtomicUsize::new(0);
 static CALM_N: AtomicUsize = AtomicUsize::new(0);
 static TICKS: AtomicUsize = AtomicUsize::new(0);
+unsafe fn teleport(args: &[u64]) { doors::let_go(); timed(START_PLAYER_TELEPORT, args); }
 unsafe fn timed(rva: usize, args: &[u64]) -> [u64; 16] { CALM_N.fetch_add(1, Relaxed); CALM_AT.store(rva, Relaxed); let r = native(rva, args); CALM_AT.store(0, Relaxed); r }
 static BED: std::sync::Mutex<Option<([f32; 4], u64, u32, u8)>> = std::sync::Mutex::new(None); // the hospital the player is on the way to, next step at, orders given, step
 /// vdlc_hospitals.txt, a line each: "x y z heading". After a death the player gets up at the nearest one
@@ -1242,6 +1404,18 @@ fn stations() -> &'static [[f32; 4]] {
     static H: std::sync::OnceLock<Vec<[f32; 4]>> = std::sync::OnceLock::new();
     H.get_or_init(|| std::fs::read_to_string(here().join("vdlc_stations.txt")).unwrap_or_default().lines()
         .filter_map(|l| l.split_whitespace().take(4).filter_map(|w| w.parse().ok()).collect::<Vec<f32>>().try_into().ok()).collect())
+}
+/// San Andreas' own borders of its cities (map.zon, moved to our place): 1 Los Santos, 2 San Fierro, 3 Las Venturas, 0 the country
+fn city(x: f32, y: f32) -> u8 {
+    const BOXES: [(f32, f32, f32, f32, u8); 6] = [(685.0, 476.1, 3000.0, 3000.0, 3), (-3000.0, -742.3, -1270.5, 1530.2, 2), (-1270.5, -402.5, -1038.4, 832.5, 2), (-1038.4, -145.5, -897.5, 376.6, 2), (480.0, -3000.0, 3000.0, -850.0, 1), (80.0, -2101.6, 1075.0, -1239.6, 1)];
+    let (x, y) = (x - 1800.0, y - 5600.0);
+    BOXES.iter().find(|b| x >= b.0 && x <= b.2 && y >= b.1 && y <= b.3).map_or(0, |b| b.4)
+}
+/// the place of the list one goes to: the nearest in the same city, and only outside of the cities simply the nearest
+fn nearest(all: &'static [[f32; 4]], x: f32, y: f32) -> Option<(f32, &'static [f32; 4])> {
+    let c = city(x, y);
+    let far = |h: &[f32; 4]| (h[0] - x).hypot(h[1] - y) + if c != 0 && city(h[0], h[1]) != c { 1e6 } else { 0.0 };
+    all.iter().map(|h| (far(h), h)).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 unsafe fn calm(now: u64) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -1269,14 +1443,22 @@ unsafe fn calm(now: u64) {
     let tidy = || { timed(0x3C1_7330, &[]); timed(0x3C0_66F0, &[]); timed(0x3E9_1720, &[1f32.to_bits() as u64]); }; // ANIMPOSTFX_STOP_ALL, CLEAR_TIMECYCLE_MODIFIER, SET_TIME_SCALE
     static STARS: std::sync::Once = std::sync::Once::new();
     STARS.call_once(|| { timed(0x3E9_0B70, &[6]); log("six stars allowed"); }); // SET_MAX_WANTED_LEVEL
-    doors::doors(now, || { let p = timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]); Some([f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)]) });
+    if !study_without("doors") { doors::doors(now, || { let p = timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]); Some([f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)]) }); }
     { // GET_FINAL_RENDERED_CAM_COORD
         let of = |p: [u64; 16]| [f32::from_bits(p[0] as u32), f32::from_bits((p[0] >> 32) as u32), f32::from_bits(p[1] as u32)];
         let at = of(timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]));
-        portal::portals(now, of(timed(0x3CD_2F10, &[])), at);
-        eyes::eyes(now, me, at);
-        gangs::gangs(now, me, at);
-        trains::trains(now);
+        hop::hop([me[0], me[1]]);
+        if !study_without("doors") { doors::aloft(now, [me[0], me[1]], at, timed(0x4BF_5E90, &[me[0], me[1], 0])[0] as u8 & 1 == 0); }
+        let at = of(timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]));
+        if !study_without("portal") { portal::portals(now, of(timed(0x3CD_2F10, &[])), at); }
+        if !study_without("eyes") { eyes::eyes(now, me, at); }
+        if !study_without("gangs") { gangs::gangs(now, me, at); }
+        if !study_without("plates") { plates::plates(now, me, at); }
+        if !study_without("patrol") { patrol::patrol(now, me); }
+        if !study_without("cheats") { cheats::cheats(now, me); }
+        if !study_without("heights") { heights::heights(now, me); }
+        if !study_without("trains") { trains::trains(now); }
+        if !study_without("lakes") { lakes::lakes_calm(now, at); }
     }
     let dead = |me: &[u64; 16]| timed(0x4BD_0030, &[me[0], me[1], 1])[0] as u8 & 1 == 1; // IS_PED_DEAD_OR_DYING
     if dead(&me) {
@@ -1293,7 +1475,7 @@ unsafe fn calm(now: u64) {
     if s.0 != 0 {
         log(&format!("up again after {} ms", now - s.0));
         let at = [f32::from_bits(s.1[0] as u32), f32::from_bits((s.1[0] >> 32) as u32)];
-        if let Some((far, h)) = hospitals().iter().map(|h| ((h[0] - at[0]).hypot(h[1] - at[1]), h)).min_by(|a, b| a.0.total_cmp(&b.0)) {
+        if let Some((far, h)) = nearest(hospitals(), at[0], at[1]) {
             if let Ok(mut b) = BED.lock() { *b = Some((*h, now, 0, 0)); }
             log(&format!("died at {:.0} {:.0}: to the hospital at {:.0} {:.0}, {far:.0} m away", at[0], at[1], h[0], h[1]));
         }
@@ -1309,7 +1491,7 @@ unsafe fn calm(now: u64) {
             let at = timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
             let at = [f32::from_bits(at[0] as u32), f32::from_bits((at[0] >> 32) as u32)];
             log(&format!("no longer held, stars {stars}"));
-            if stars <= 0 { if let Some(h) = stations().iter().min_by(|a, b| (a[0] - at[0]).hypot(a[1] - at[1]).total_cmp(&(b[0] - at[0]).hypot(b[1] - at[1]))) {
+            if stars <= 0 { if let Some((_, h)) = nearest(stations(), at[0], at[1]) {
                 if let Ok(mut b) = BED.lock() { *b = Some((*h, now, 0, 0)); }
                 s.3 = now + 4000; s.4 = true;
             } }
@@ -1325,14 +1507,14 @@ unsafe fn calm(now: u64) {
                 let far = (h[0] - f32::from_bits(at[0] as u32)).hypot(h[1] - f32::from_bits((at[0] >> 32) as u32));
                 if tries == 0 { let close: extern "system" fn(i32, u32, *const u32, u32, u32) -> usize = std::mem::transmute(base + 0x3DD_C2B0); close(0, 1, black.as_ptr(), 2, 0); }
                 if tries > 0 && (far < 15.0 || tries >= 10) { log(&format!("at the hospital after {tries} orders, {far:.0} m from its door")); *b = Some((h, now + 700, 0, 3)); }
-                else { if tries == 0 || timed(0x450_3460, &[])[0] as u8 & 1 == 0 { let v = vector(h[0], h[1], h[2]); timed(START_PLAYER_TELEPORT, &[0, v[0], v[1], h[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); } *b = Some((h, now + 1200, tries + 1, 0)); }
+                else { if tries == 0 || timed(0x450_3460, &[])[0] as u8 & 1 == 0 { let v = vector(h[0], h[1], h[2]); teleport(&[0, v[0], v[1], h[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); } *b = Some((h, now + 1200, tries + 1, 0)); }
             }
             3 => { // the game's own teleport stands the player on the ground when it is loaded; cut short after a long way, it let him fall through
                 let at = timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
                 let (high, busy) = (f32::from_bits(at[1] as u32) - h[2], timed(0x450_3460, &[])[0] as u8 & 1 == 1); // IS_PLAYER_TELEPORT_ACTIVE
                 let ground = timed(0x3C0_CE60, &[me[0], me[1]])[0] as u8 & 1 == 1; // HAS_COLLISION_LOADED_AROUND_ENTITY
                 if !busy && ground && high > 0.3 || tries >= 50 { log(&format!("on the ground after {} ms, {high:.1} m high", 700 + 300 * tries)); *b = Some((h, now + 500, tries, 1)); }
-                else { if !busy && high <= 0.3 { let v = vector(h[0], h[1], h[2]); timed(START_PLAYER_TELEPORT, &[0, v[0], v[1], h[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); } *b = Some((h, now + 300, tries + 1, 3)); }
+                else { if !busy && high <= 0.3 { let v = vector(h[0], h[1], h[2]); teleport(&[0, v[0], v[1], h[3].to_bits() as u64, 1, 1, 0, 0, 0, 0]); } *b = Some((h, now + 300, tries + 1, 3)); }
             }
             4 => { // a look every 0.3 s for 6 s: who falls all the same is put back
                 let at = timed(GET_ENTITY_COORDS, &[me[0], me[1], 1]);
@@ -1353,6 +1535,27 @@ unsafe fn calm(now: u64) {
     if s.4 && timed(0x3CD_4260, &[])[0] as u8 & 1 == 1 { timed(0x3CD_6210, &[]); s.4 = false; } // the usual camera is back: behind the player
     if now < s.3 { tidy(); }
 }
+/// The game's lock on its script functions, taken without waiting. Every function of the scripts takes it (4B40) and gives it back (4D9DAB0). The launcher's teleport holds it on another thread while the player's animation jobs end,
+/// and those do not end while this thread waits: the game stood still for half a minute and closed. So a frame in which somebody else has it is left out. Under it our own calls only count it up.
+struct Gate(usize);
+static SKIPPED: AtomicUsize = AtomicUsize::new(0);
+unsafe fn gate() -> Option<Gate> {
+    const FREE: u64 = 0xFFFF_FFFF_0000_0000;
+    let slots: usize;
+    std::arch::asm!("mov {}, gs:[0x58]", out(reg) slots, options(nostack, readonly));
+    let slot = *(slots as *const usize);
+    if slot == 0 { return None; }
+    let me = *((slot + 0x1454) as *const u32);
+    if me == u32::MAX { return None; }
+    let l = BASE.load(Relaxed) + 0xAAD_44E0;
+    let (word, times) = (&*(l as *const AtomicU64), (l + 0x10) as *mut u32);
+    if (word.load(Relaxed) >> 32) as u32 == me { *times += 1; return Some(Gate(l)); }
+    if word.compare_exchange(FREE, (me as u64) << 32 | 1, std::sync::atomic::Ordering::SeqCst, Relaxed).is_ok() { *times = 1; return Some(Gate(l)); }
+    let n = SKIPPED.fetch_add(1, Relaxed) + 1;
+    if n.is_power_of_two() { log(&format!("the script functions are in use elsewhere: {n} times left out")); }
+    None
+}
+impl Drop for Gate { fn drop(&mut self) { unsafe { let go: extern "system" fn(usize) = std::mem::transmute(BASE.load(Relaxed) + 0x4D9_DAB0); go(self.0) } } }
 static TICK_ON: AtomicUsize = AtomicUsize::new(0);
 static LAST: AtomicU64 = AtomicU64::new(0);
 #[link(name = "kernel32")]
@@ -1360,6 +1563,13 @@ extern "system" { fn GetTickCount64() -> u64; fn GetCurrentThreadId() -> u32; }
 unsafe extern "system" fn tick(thread: usize, b: usize, c: usize, d: usize) -> usize {
     ME.with(|m| m.set(get::<u32>(thread + 0xC).unwrap_or(0)));
     TICKS.fetch_add(1, Relaxed);
+    let gate = if *((thread + 0x10) as *const u8) == 1 { gate() } else { None };
+    if gate.is_some() { ours(thread); }
+    drop(gate);
+    let go: extern "system" fn(usize, usize, usize, usize) -> usize = std::mem::transmute(TICK_ON.load(Relaxed));
+    go(thread, b, c, d)
+}
+unsafe fn ours(thread: usize) {
     let now = GetTickCount64();
     let last = LAST.load(Relaxed);
     if now > last + 200 && *((thread + 0x10) as *const u8) == 1 && LAST.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
@@ -1380,8 +1590,6 @@ unsafe extern "system" fn tick(thread: usize, b: usize, c: usize, d: usize) -> u
         static NAMED: AtomicU64 = AtomicU64::new(0);
         if PLAYER.load(Relaxed) != 0 && now > NAMED.load(Relaxed) + 500 { NAMED.store(now, Relaxed); names::places(); static TILES: AtomicUsize = AtomicUsize::new(0); if TILES.load(Relaxed) == 0 && names::tiles() { TILES.store(1, Relaxed); } }
     }
-    let go: extern "system" fn(usize, usize, usize, usize) -> usize = std::mem::transmute(TICK_ON.load(Relaxed));
-    go(thread, b, c, d)
 }
 
 // ---------------------------------------------------------------- the way in for the Native engine: it loads xinput1_4.dll from its own folder
@@ -1462,6 +1670,10 @@ fn run() {
             log(&format!("watch {name}: {r:?}"));
         }
         off_all(base);
+        sea::sea(base);
+        cheats::listen();
+        coords::show();
+        if here().join("vdlc_messages.txt").exists() { tips::spy(); }
         if here().join("vdlc_icons.txt").exists() { log(&format!("icons: {:?}", lead(base, 0xC1_C150, ICON_FIRST, icon as *const () as usize, &ICON_ON))); }
         if here().join("vdlc_start.txt").exists() {
             let r = lead(base, 0x3C1_9150, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28], scenes as *const () as usize, &SCENES_ON);
@@ -1476,7 +1688,7 @@ fn run() {
         }
         if here().join("vdlc_newgame_at.txt").exists() { log(&format!("new game: {:?}", lead(base, 0x3CD_38F0, &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x48], dark as *const () as usize, &DARK_ON))); }
         if here().join("vdlc_calm.txt").exists() { log(&format!("curtain: {:?}", lead(base, 0x3DD_C2B0, &[0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38], curtain as *const () as usize, &CURTAIN_ON))); }
-        trains::start(base);
+        trains::start(base); plates::start(base);
         log(&format!("border effect: {:?}", lead(base, 0x10D_AD80, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20], effect as *const () as usize, &EFFECT_ON)));
         if here_study() { log(&format!("deaths: {:?}", lead(base, 0xB4_AF30, &[0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00], state as *const () as usize, &STATE_ON))); }
         if here().join("vdlc_newgame.txt").exists() { log(&format!("script starts: {:?}", lead(base, 0x3DD_F420, &[0x56, 0x48, 0x83, 0xEC, 0x30], starts as *const () as usize, &STARTS_ON))); }

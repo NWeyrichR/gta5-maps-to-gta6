@@ -75,6 +75,21 @@ def leaf(e,x,near):
             if c not in S and any(c[2][0]<s_[3][0]+.25 and c[3][0]>s_[2][0]-.25 and abs(c[2][1]-s_[2][1])<.3 for s_ in S): S.append(c);more=True
     lo,hi=np.min([c[2] for c in S],0),np.max([c[3] for c in S],0);mid=o+side*(lo[0]+hi[0])/2+n*(lo[1]+hi[1])/2;d=[near.P[c[0]] for c in S]
     return dict(at=[float(mid[0]),float(mid[1]),float(o[2]+lo[2])],half=float(hi[0]-lo[0])/2,high=float(hi[2]-lo[2]),deg=((e['deg']+180)%360)-180,gone=[(near.D[p[0]][0],p[2],p[3],p[4]) for p in d])
+def by_marker(e,x,near):
+    """leaf(), and where that finds none: the door piece that stands at the marker itself. The way one looks after coming out is often not the way the door looks, and some stand metres away from it"""
+    y=leaf(e,x,near)
+    if not isinstance(y,str): return y
+    at=np.array(e['at']);C=[]
+    for k,t in near.around(at,3.):
+        p=near.P[k];m=near.D[p[0]][0]
+        if 'door' not in m: continue
+        L=near.model(p[0]).reshape(-1,3);lo,hi=L.min(0),L.max(0);s=hi-lo
+        if not(min(s[:2])<.6 and .9<max(s[:2])<2.2 and 2.<s[2]<3.2): continue
+        M=turn(p[5:9]);c=M@((lo+hi)/2)+np.array(p[2:5]);n=M@(np.array([0,1.,0]) if s[1]<s[0] else np.array([1.,0,0]));v=at-c
+        if abs(n[2])>.1 or np.hypot(*v[:2])>2.6 or abs(v[2]-(-s[2]/2+1.))>1.8: continue
+        C.append((np.hypot(*v[:2]),c-[0,0,s[2]/2],n if n@v>0 else -n))
+    if not C: return y
+    _,c,n=min(C,key=lambda q: q[0]);d=math.degrees(math.atan2(-n[0],n[1]));z=leaf(dict(e,deg=d),dict(models=['door'],sill=c.tolist()),near);return y if isinstance(z,str) else z
 if __name__=='__main__':
     E=lines();d=airport.data();i_=inner();A=Near(d['P'],d['D'],Both());I=Near([p for p in i_['P']],i_['D'],Inner());ins={}
     for e in E:
@@ -83,8 +98,8 @@ if __name__=='__main__':
     for e in E:
         if e['inside'] or not e['name'] or e['name'] not in ins: continue
         b=ins[e['name']];N=A if b['at'][2]<900 else I
-        if e['name'] not in room: room[e['name']]=leaf(b,doorway(b,N),N)
-        y=leaf(e,doorway(e,A),A);x=room[e['name']];bad[('street',y if isinstance(y,str) else 'ok')]+=1;ok=not isinstance(y,str) and not isinstance(x,str);bad['both']+=ok
+        if e['name'] not in room: room[e['name']]=by_marker(b,doorway(b,N),N)
+        y=by_marker(e,doorway(e,A),A);x=room[e['name']];bad[('street',y if isinstance(y,str) else 'ok')]+=1;ok=not isinstance(y,str) and not isinstance(x,str);bad['both']+=ok
         R.append(dict(name=e['name'],n=b['inside'],real=bool(b['at'][2]<900),outside=y,within=x,street=e['out'],room=b['out']))
     print(bad,len({r['name'] for r in R if not isinstance(r['outside'],str) and not isinstance(r['within'],str)}),'rooms')
     for n,x in sorted(room.items()): print(n,x if isinstance(x,str) else ('half',round(x['half'],2),'high',round(x['high'],2),[g_[0] for g_ in x['gone']]),collections.Counter((round(r['outside']['half'],1),round(r['outside']['high'],1)) for r in R if r['name']==n and not isinstance(r['outside'],str)).most_common(4))

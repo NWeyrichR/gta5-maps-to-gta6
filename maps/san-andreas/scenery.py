@@ -106,7 +106,7 @@ def main():
             h=next((v for v in(floor(at[0]+a,at[1]+b,at[2]-.4,1.2) for a,b in((.8,0),(-.8,0),(0,.8),(0,-.8),(1.3,0),(0,1.3),(-1.3,0),(0,-1.3))) if v is not None),None)
         if z is None or h is None: miss['bench']+=1;continue
         put(R.choice(('sit_bench','sit_bench','sit_bench_bored','sit_bench_drink','sit_bench_smoke')),who(z),(at[0],at[1],h+.5),head(f[0],f[1]))                        # the point of a bench is the seat: 0.50 m over the ground in VI (on the ground they sit on the ground)
-    b0=len(out);_,people,_=paths.load();left=0.
+    crowd=collections.Counter();b0=len(out);_,people,_=paths.load();left=0.
     for k,q in people.items():
         for l in q['links']:
             if l not in people or l<k or q['flags']&1<<7: continue
@@ -122,15 +122,16 @@ def main():
                 g=floor(x,y,zz)
                 if g is None: miss['ground']+=1;continue
                 if t=='talk':
-                    m=R.choice((2,2,2,3,3,4));r=.55+.12*m;w0=R.uniform(0,6.28);set_=who(z);c=[(x+r*math.cos(w0+6.283*i/m),y+r*math.sin(w0+6.283*i/m)) for i in range(m)];hs=[floor(*p,g,.4) for p in c]
-                    if None in hs: miss['room to talk']+=1;put('stand_wait',set_,(x,y,g),head(dy*side,-dx*side));continue
-                    for i,(p,v) in enumerate(zip(c,hs)): put(R.choice(('stand_generic','stand_generic','stand_smoke','stand_drink','stand_armscrossed')),set_,(*p,v),head(x-p[0],y-p[1]))
+                    set_=next((q for q in(who(z) for _ in range(6)) if q+'_part1' in S),'sa_anybody');parts=[q for q in('%s_part%d'%(set_,i) for i in range(5)) if q in S];m=min(R.choice((2,2,2,3,3,3,4,4,5)),max(len(parts),1));crowd[m]+=1;r=.55+.12*m;w0=R.uniform(0,6.28);c=[(x+r*math.cos(w0+6.283*i/m),y+r*math.sin(w0+6.283*i/m)) for i in range(m)];hs=[floor(*p,g,.4) for p in c]
+                    if None in hs or m<2: miss['room to talk']+=1;put('stand_wait',set_,(x,y,g),head(dy*side,-dx*side));continue
+                    for part,p,v in zip(R.sample(parts,m),c,hs): put(R.choice(('stand_generic','stand_generic','stand_smoke','stand_drink','stand_armscrossed')),part,(*p,v),head(x-p[0],y-p[1]))
                 else: put(t,set_:=who(z),(x,y,g),head(dy*side,-dx*side)+R.uniform(-25,25))
             left=s-d
     import bases;out+=bases.guards(floor,lanes,head);bases.camera_maps()
-    print('benches',b0,'beside paths',len(out)-b0,'left out',dict(miss));print(collections.Counter(p[0] for p in out).most_common())
+    print('groups talking, by size',dict(crowd));print('benches',b0,'beside paths',len(out)-b0,'left out',dict(miss));print(collections.Counter(p[0] for p in out).most_common())
     import cars
-    cars.parked_maps(cars.places(zone,floor),FLAG[joaat('world_vehicle_empty')])
+    import patrol
+    patrol.points(zone);cars.parked_maps(cars.places(zone,floor),FLAG[joaat('world_vehicle_empty')])
     cell=collections.defaultdict(list)
     for p in out: cell[int(p[2]//SIDE),int(p[3]//SIDE)].append(p)
     os.makedirs(N+'reg',exist_ok=True);T_=open(piece('region-with-hours.bin'),'rb').read();vs,va,vl,vm=(open(piece(f),'rb').read() for f in('vi-shape.bin','vi-area.bin','vi-layer.bin','vi-layer-list.bin'));rows=[];big=collections.defaultdict(list)

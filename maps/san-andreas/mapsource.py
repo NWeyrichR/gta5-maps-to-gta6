@@ -66,7 +66,7 @@ def seen():
 if __name__=='__main__' and sys.argv[1:]==['seen']:
     t=time.time();seen();f=np.load(B+'mapseen.npz');tri,tex,C=f['tri'],f['tex'],f['colour'];print(len(tri),'triangles',len(C),'textures',round(time.time()-t),'s')
     w=C[tex][:,3]>.95;tri=tri[w];tex=tex[w];H,W=top(tri);I=np.where((W>=0)[...,None],C[tex[W]][...,:3],np.array([40,80,130.]));gy,gx=np.gradient(np.where(W>=0,H,0));s=np.clip(1+(-gx+gy)*.12,.6,1.35)[...,None]
-    from PIL import Image;Image.fromarray(np.clip(I*s*1.25,0,255).astype(np.uint8)[::-1]).save('E:/Temp/claude/s/570737819820/scratchpad/seen.png');print(round(time.time()-t),'s')
+    from PIL import Image;Image.fromarray(np.clip(I*s*1.25,0,255).astype(np.uint8)[::-1]).save('out/seen.png');print(round(time.time()-t),'s')
 elif __name__=='__main__':
     t=time.time();gather();f=np.load(NPZ);tri,mat,mod,names=f['tri'],f['mat'],f['model'],f['names'];print(len(tri),'triangles',round(time.time()-t),'s')
     print('by ground:',collections.Counter(mat.tolist()).most_common(30))
@@ -74,4 +74,4 @@ elif __name__=='__main__':
     K=np.zeros((256,3),np.uint8)+np.array([150,150,150],np.uint8)
     for r,c in(((1,2,3),(60,60,66)),((4,5,7,8),(190,186,176)),(range(9,23),(96,146,70)),((23,80,81,82,83,84,85,86,115,116),(70,120,60)),(range(24,28),(150,118,82)),(range(28,35),(222,200,140)),(range(35,38),(140,122,104)),((38,39),(80,130,170)),(range(42,64),(170,90,70))): K[list(r)]=c
     I=np.where((W>=0)[...,None],K[mat[W]],np.array([40,80,130],np.uint8));gy,gx=np.gradient(np.where(W>=0,H,0));s=np.clip(1+(-gx+gy)*.12,.6,1.35)[...,None]
-    from PIL import Image;Image.fromarray(np.clip(I*s,0,255).astype(np.uint8)[::-1]).save('E:/Temp/claude/s/570737819820/scratchpad/top.png');print(round(time.time()-t),'s')
+    from PIL import Image;Image.fromarray(np.clip(I*s,0,255).astype(np.uint8)[::-1]).save('out/top.png');print(round(time.time()-t),'s')

@@ -62,6 +62,13 @@ def no_lawns(N):
             kept+=1
             for x,y,p,q in was: N[x].ways[y]=p;N[y].ways[x]=q
     print('ways over lawns taken out',out,'kept',kept)
+SPLITS,MEETS=4,2
+def meets(n):
+    """what kind of junction, as VI marks them (counted in its 14,000): one way in and several out 4, several in and one out 2, two in and two out without a side street none; only the others are crossings (0x10), where cars slow down and give way.
+    With 0x10 on all of them everybody braked at the exits and entries of motorways"""
+    if len(n.ways)<3: return 0
+    out=sum(w[0]>0 for w in n.ways.values());into=sum(w[1]>0 for w in n.ways.values())
+    return SPLITS if into==1 and out>1 else MEETS if out==1 and into>1 else roads.MANY
 def network(off):
     S,_,_=sa_roads.load();N={};B=busy()
     for k,v in S.items():
@@ -195,7 +202,7 @@ def build(off=(1800.,5600.,.3)):
         nb,lb,sb=bytearray(),bytearray(),[]
         for k in keys:
             n=N[k];o=order(k);e=[walk(N,k,m) for m in o];ends=((k,0),e[0]) if n.joint else e
-            nb+=struct.pack('<3fII',*n.at,(roads.JUNCTION if n.joint else 0)|(roads.MANY if len(o)>2 else 0)|n.rail,n.mark)+b''.join(struct.pack('<HH',*N[x].id) for x in(k,ends[0][0],ends[1][0]))
+            nb+=struct.pack('<3fII',*n.at,(roads.JUNCTION if n.joint else 0)|meets(n)|n.rail,n.mark)+b''.join(struct.pack('<HH',*N[x].id) for x in(k,ends[0][0],ends[1][0]))
             nb+=struct.pack('<IeHH6BI',0,n.speed,len(lb)//32,min(65535,ends[0][1]),1,n.klass,len(o),n.density,255 if n.end else 0,8 if n.rail else 2,0)
             for m in o:
                 to,back=roads._lanes(n.ways[m]);ids=(*n.id,*N[m].id)
@@ -204,7 +211,7 @@ def build(off=(1800.,5600.,.3)):
                     roads.WIDTH=LANE[k,m][0]                                                                       # it puts the car half a lane to the right
                     x=roads.spawn(n.at,N[m].at,ids,n.density,n.klass,to,not back,C[k,m])
                     if roads.region_of(struct.unpack_from('<3f',x,8))==r: sb.append(x)
-        made[r]=bytes(nb),bytes(lb),sb
+        made[r]=nb,bytes(lb),sb
     cell=collections.defaultdict(list)                                                                            # the game keeps at most 155 places for cars to appear in a square of 128 m (one more and it falls); VI has up to 103
     for r in made:
         for x in made[r][2]: cell[struct.unpack_from('<I',x,40)[0]].append(x)
@@ -212,6 +219,12 @@ def build(off=(1800.,5600.,.3)):
     for q in cell.values(): keep.update(sorted(q,key=lambda x:-struct.unpack_from('<f',x,36)[0])[:MOST])
     print('places for cars',sum(map(len,cell.values())),'most in a square',max(map(len,cell.values())),'squares over the limit',sum(len(q)>MOST for q in cell.values()),'kept',len(keep))
     made={r:(a,b,b''.join(x for x in c if x in keep)) for r,(a,b,c) in made.items()}
+    import junctions;global LIT                                                                                   # the junctions with a record of their own (lanes, lights) go without the bit that says "none here"
+    LIT=[] if 'nolights' in sys.argv else junctions.records(N,junctions.lit())
+    for k in N:
+        if N[k].joint and meets(N[k])&roads.MANY: r,i=N[k].id;struct.pack_into('<I',made[r][0],52*i+12,struct.unpack_from('<I',made[r][0],52*i+12)[0]|0x80000000)
+    for k,_ in LIT: r,i=N[k].id;x,at=made[r][0],52*i+12;struct.pack_into('<I',x,at,struct.unpack_from('<I',x,at)[0]&~0x80000000|roads.JUNCTION|roads.MANY)
+    made={r:(bytes(a),b,c) for r,(a,b,c) in made.items()}
     cn,cl=bytearray(),bytearray()
     for k in big:
         n=N[k];r,i=n.id;x=bytearray(made[r][0][52*i:52*i+52]);struct.pack_into('<I',x,12,struct.unpack_from('<I',x,12)[0]&~roads.JUNCTION);struct.pack_into('<HH',x,20,0,n.big);cn+=x+struct.pack('<HHI',r,i,len(cl)//20)
@@ -238,7 +251,9 @@ if __name__=='__main__':
     L=[]
     for r,b in files.items(): L.append(('nodes%d'%r,b))
     for (n,h,s),d in zip(FILES,(cn,cl,seg)): L.append((n,overview(n,h,s,d)))
-    for n,b in L: open(OUT+n+'.rsc','wb').write(vi_body.stored([b]))
+    if LIT:
+        import junctions;L.append(('junctions',junctions.body(open('D:/SADLC/work/life/coarse/junctions','rb').read(),N,LIT)));print(len(LIT),'junctions with lights,',sum(len(e) for _,e in LIT),'lanes into them')
+    for n,b in L: open(OUT+n+'.rsc','wb').write(vi_body.stored([b]) if b[:4]!=b'PSIN' else b)
     if any(k[0]>=9500 and N[k].rail for k in N if isinstance(k[0],int)):                                               # the two files beside the regions that tell the game its stations; without them it falls when a train stops at one
         import trains;ring=sorted(k for k in N if N[k].rail)
         for n,b in trains.stations([(N[k].id,N[k].at,N[k].joint and bool(N[k].rail&trains.STOP)) for k in ring],lambda i,j: order_of(N,ring[i],ring[j])): open(OUT+n+'.rsc','wb').write(vi_body.stored([b]) if b[:4]!=b'PSIN' else b);L.append((n,b))
